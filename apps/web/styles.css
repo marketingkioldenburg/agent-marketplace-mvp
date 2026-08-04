@@ -4,8 +4,8 @@
 
 body {
   margin: 0;
-  font-family: Arial, Helvetica, sans-serif;
-  background: #0f172a;
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+  background: #0b1220;
   color: #e2e8f0;
 }
 
@@ -15,7 +15,7 @@ body {
   gap: 24px;
   padding: 40px;
   border-bottom: 1px solid #1e293b;
-  background: #111827;
+  background: linear-gradient(180deg, #111827 0%, #0b1220 100%);
 }
 
 .hero h1 {
@@ -60,6 +60,10 @@ body {
   padding: 20px;
 }
 
+.panel.wide {
+  grid-column: 1 / -1;
+}
+
 .section-head {
   display: flex;
   justify-content: space-between;
@@ -68,8 +72,12 @@ body {
   margin-bottom: 16px;
 }
 
-.section-head h2 {
+.section-head h2,
+.section-head h3 {
   margin: 0;
+}
+
+.section-head h2 {
   font-size: 20px;
 }
 
@@ -122,20 +130,79 @@ body {
   background: #1f2937;
 }
 
-.principles {
-  margin: 0;
-  padding-left: 18px;
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.form-grid label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
   color: #cbd5e1;
+}
+
+.form-grid .full {
+  grid-column: 1 / -1;
+}
+
+input,
+textarea,
+select,
+button {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 10px 12px;
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  font-weight: 600;
+}
+
+button.secondary {
+  background: #0f172a;
+  border-color: #334155;
+}
+
+button.danger {
+  background: #7f1d1d;
+  border-color: #7f1d1d;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.actions.compact {
+  grid-template-columns: 1fr;
+}
+
+.selected {
+  outline: 1px solid #38bdf8;
 }
 
 @media (max-width: 920px) {
   .hero,
-  .layout {
+  .layout,
+  .task-grid,
+  .form-grid,
+  .actions {
     grid-template-columns: 1fr;
     display: grid;
   }
 
-  .task-grid {
-    grid-template-columns: 1fr;
+  .panel.wide {
+    grid-column: auto;
   }
 }

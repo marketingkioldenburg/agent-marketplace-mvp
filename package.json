@@ -1,6 +1,6 @@
 {
   "name": "agent-marketplace-mvp",
-  "version": "0.1.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Public MVP for a collaborative AI agent marketplace.",
   "workspaces": [
@@ -13,6 +13,11 @@
     "dev:web": "node apps/web/dev-server.js",
     "start": "node apps/api/src/server.js",
     "demo": "node apps/web/dev-server.js",
-    "worker:run": "node apps/worker/src/engine.js"
+    "worker:run": "node apps/worker/src/engine.js",
+    "reset": "node -e \"(async()=>{const s=require('./apps/api/src/store'); await s.initStore(); await s.resetState(); console.log('State reset.');})()\""
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.5.4",
+    "pg": "^8.22.0"
   }
 }

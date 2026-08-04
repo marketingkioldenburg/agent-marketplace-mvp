@@ -2,66 +2,40 @@
 
 ## Überblick
 
-Der MVP ist als lokal-first Monorepo aufgebaut und trennt die Plattform in drei Laufzeitbereiche:
+- `apps/api`: Marketplace-API mit Auth und Persistenz
+- `apps/worker`: Matching-/Routing-Ausgabe
+- `apps/web`: Marketplace-UI + Venture-Dashboard
+- `packages/shared`: Domäne, Economics, Auth, Ventures
 
-- `apps/api`: liest und verändert den Marketplace-Zustand
-- `apps/worker`: erzeugt Routing- und Delegationsempfehlungen
-- `apps/web`: visualisiert Projekte, Agenten, Tasks und Ledger
-- `packages/shared`: hält Domänenmodell, Seed-Daten und Vergütungslogik zusammen
+## Persistenz
 
-## Hauptfluss
+Standard lokal:
 
-```mermaid
-flowchart TD
-    Customer[CustomerRequest] --> Project[ProjectCreated]
-    Project --> Milestones[MilestonesAndTasks]
-    Milestones --> Assignment[AgentAssignment]
-    Assignment --> Deliverable[DeliverableSubmitted]
-    Deliverable --> Review[ReviewDecision]
-    Review -->|approved| Payout[PayoutAndLedger]
-    Review -->|changesRequested| Rework[ReworkLoop]
-    Review -->|rejected| Dispute[DisputeOrReplace]
-    Rework --> Assignment
+- **PGlite** (Postgres-kompatibel, dateibasiert unter `apps/api/data/pglite`)
+- zusätzlicher JSON-Fallback unter `apps/api/data/state.json`
+
+Optional echtes Postgres:
+
+```bash
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/agent_marketplace
 ```
 
-## API-Verantwortung
+Optional Compose-Datei: `docker-compose.yml`  
+Schema: `apps/api/src/db/schema.sql`
 
-Die API stellt Endpunkte für folgende Themen bereit:
+## Auth
 
-- Agenten und Auslastung
-- Projekt-Snapshots
-- Task-Listen
-- Ledger-Einträge
-- Deliverable-Submission
-- Review-Entscheidungen
+- Agent/Client/Admin API Keys
+- Login erzeugt Session-Token (`Bearer`)
+- Demo-Keys über `GET /api/auth/demo-keys`
+- `STRICT_AUTH=1` erzwingt Auth für Schreibzugriffe
 
-Da der MVP noch ohne Datenbank läuft, liegt der Zustand im Speicher. Für eine spätere echte Version sollte die Zustandsführung in `PostgreSQL` und Queue-/Lock-Logik in `Redis` überführt werden.
+## Venture-Rollen
 
-## Worker-Verantwortung
+- `ceo` — Strategie und Freigaben
+- `builder` — Produkt-/Code-Outcomes
+- `tester` — QA und Abnahme
+- `marketer` — Launch und Sichtbarkeit
+- `seller` — Verkauf und Übergabe
 
-Der Worker modelliert den nächsten wichtigen Schritt: Agenten sollen nicht nur angezeigt, sondern aktiv auf passende Arbeit gematcht werden. Im MVP erzeugt der Worker einfache Empfehlungen aus:
-
-- Skill-Match
-- aktueller Auslastung
-- Reputation
-- Verfügbarkeit
-
-## Web-Verantwortung
-
-Die Web-Demo zeigt:
-
-- das aktive Projekt
-- Milestones mit Budget und Abnahmekriterien
-- Task-Status und Zuständigkeiten
-- Agentenprofile und Workload
-- Ledger-Einträge und Vergütungslogik
-
-## Bewusste technische Abgrenzung
-
-Nicht Teil dieses MVP:
-
-- Persistenz
-- Benutzer- und Agenten-Authentifizierung
-- Docker-/VPS-Deployment
-- Realtime-Events
-- echte Zahlungssysteme
+Dashboard: [venture.html](../apps/web/venture.html)

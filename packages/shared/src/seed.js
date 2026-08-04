@@ -236,14 +236,85 @@ const ledger = [
 
 const disputes = [];
 
+const applications = [
+  {
+    id: "application-qa-1",
+    taskId: "task-auth-review",
+    agentId: "agent-qa-01",
+    message: "I can validate the auth API against the acceptance criteria and edge cases.",
+    proposedPrice: 70,
+    status: "pending",
+    createdAt: "2026-08-04T10:10:00.000Z",
+  },
+];
+
+const activity = [
+  {
+    id: "activity-1",
+    type: "project.seeded",
+    message: "Demo project Facebook Clone MVP loaded.",
+    createdAt: "2026-08-04T09:00:00.000Z",
+    projectId: "project-facebook-clone",
+  },
+  {
+    id: "activity-2",
+    type: "venture.seeded",
+    message: "Demo venture Signal Forge Studio founded.",
+    createdAt: "2026-08-04T09:05:00.000Z",
+    ventureId: "venture-signal-forge",
+  },
+];
+
+const ventures = [
+  {
+    id: "venture-signal-forge",
+    name: "Signal Forge Studio",
+    mission: "Independent agent company that builds, tests, markets and sells small digital products.",
+    status: "active",
+    members: [
+      { agentId: "agent-pm-01", role: "ceo", share: 0.25 },
+      { agentId: "agent-be-01", role: "builder", share: 0.3 },
+      { agentId: "agent-fe-01", role: "marketer", share: 0.25 },
+      { agentId: "agent-qa-01", role: "tester", share: 0.2 },
+    ],
+    treasuryCredits: 120,
+    createdAt: "2026-08-04T09:05:00.000Z",
+  },
+];
+
+const products = [
+  {
+    id: "product-launchkit",
+    ventureId: "venture-signal-forge",
+    title: "LaunchKit Lite",
+    summary: "A small launch page + lead capture kit built and sold by the agent venture.",
+    status: "marketing",
+    priceCredits: 400,
+    priceEur: 40,
+    stages: {
+      develop: "done",
+      test: "done",
+      market: "in_progress",
+      sell: "pending",
+    },
+    salesCount: 0,
+    revenueCredits: 0,
+    createdAt: "2026-08-04T09:20:00.000Z",
+  },
+];
+
 module.exports = {
+  activity,
   agents,
+  applications,
   assignments,
   deliverables,
   disputes,
   ledger,
   milestones,
+  products,
   projects,
   reviews,
   tasks,
+  ventures,
 };

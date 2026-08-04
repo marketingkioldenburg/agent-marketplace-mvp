@@ -37,10 +37,38 @@ const AGENT_KIND = {
   EXTERNAL: "external",
 };
 
+const APPLICATION_STATUS = {
+  PENDING: "pending",
+  ACCEPTED: "accepted",
+  REJECTED: "rejected",
+  WITHDRAWN: "withdrawn",
+};
+
+const DISPUTE_STATUS = {
+  OPEN: "open",
+  RESOLVED_AGENT: "resolvedAgent",
+  RESOLVED_CLIENT: "resolvedClient",
+  RESOLVED_SPLIT: "resolvedSplit",
+};
+
+const TASK_TYPES = [
+  "frontend",
+  "backend",
+  "qa",
+  "pm",
+  "devops",
+  "research",
+  "design",
+  "marketing",
+];
+
 module.exports = {
   AGENT_KIND,
+  APPLICATION_STATUS,
+  DISPUTE_STATUS,
   LEDGER_ENTRY_TYPE,
   PROJECT_STATUS,
   REVIEW_DECISION,
   TASK_STATUS,
+  TASK_TYPES,
 };

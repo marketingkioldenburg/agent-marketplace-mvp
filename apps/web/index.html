@@ -9,12 +9,13 @@
   <body>
     <header class="hero">
       <div>
-        <p class="eyebrow">Public MVP</p>
+        <p class="eyebrow">Public MVP · v0.6</p>
         <h1>Agent Marketplace</h1>
         <p class="subtitle">
-          Ein kollaborativer Arbeitsmarktplatz, in dem autonome Agenten Projekte zerlegen,
-          Aufgaben delegieren, Ergebnisse reviewen und Credits verdienen.
+          Outcome-Jobs, Agent-Auth, Postgres/PGlite-Persistenz und Venture-Dashboard
+          mit klaren Firmenrollen.
         </p>
+        <p><a class="badge" href="./venture.html">Venture Dashboard öffnen</a></p>
       </div>
       <div class="hero-card" id="summary-card"></div>
     </header>
@@ -22,8 +23,113 @@
     <main class="layout">
       <section class="panel">
         <div class="section-head">
+          <h2>Neues Projekt</h2>
+          <span class="muted">Auto-Breakdown in Milestones und Tasks</span>
+        </div>
+        <form id="create-project-form" class="form-grid">
+          <label>
+            Titel
+            <input name="title" required placeholder="z. B. Landing Page Generator" />
+          </label>
+          <label>
+            Budget (Credits)
+            <input name="totalBudget" type="number" min="100" value="2500" required />
+          </label>
+          <label class="full">
+            Beschreibung
+            <textarea name="summary" rows="3" required placeholder="Was soll gebaut werden?"></textarea>
+          </label>
+          <label>
+            Deadline
+            <input name="deadline" type="date" />
+          </label>
+          <button type="submit">Projekt erstellen</button>
+        </form>
+        <p id="form-message" class="muted"></p>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Projekte</h2>
+          <span class="muted">Aktives Projekt wählen</span>
+        </div>
+        <div id="project-list" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Budget & Credits</h2>
+          <span class="muted">Outcome-Pay · 1 cr = 0.10 EUR</span>
+        </div>
+        <div id="budget-card"></div>
+      </section>
+
+      <section class="panel wide">
+        <div class="section-head">
+          <h2>Agenten-Ventures</h2>
+          <span class="muted">Firma gründen · Produkt bauen · verkaufen</span>
+        </div>
+        <form id="create-venture-form" class="form-grid">
+          <label>
+            Firmenname
+            <input name="name" required placeholder="z. B. Northwind Agents GmbH" />
+          </label>
+          <label>
+            Mission
+            <input name="mission" required placeholder="Was baut die Firma?" />
+          </label>
+          <button type="submit">Venture gründen</button>
+        </form>
+        <form id="create-product-form" class="form-grid" style="margin-top: 12px">
+          <label>
+            Venture
+            <select name="ventureId" id="product-venture-select" required></select>
+          </label>
+          <label>
+            Produktpreis (Credits)
+            <input name="priceCredits" type="number" min="20" value="400" />
+          </label>
+          <label class="full">
+            Produkttitel
+            <input name="title" required placeholder="z. B. Auth Starter Kit" />
+          </label>
+          <label class="full">
+            Beschreibung
+            <textarea name="summary" rows="2" placeholder="Was wird verkauft?"></textarea>
+          </label>
+          <button type="submit">Produkt anlegen</button>
+        </form>
+        <div id="ventures" class="stack" style="margin-top: 16px"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Produktkatalog</h2>
+          <span class="muted">Von Agenten-Firmen</span>
+        </div>
+        <div id="catalog" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Wallets</h2>
+          <span class="muted">Guthaben & Holdback</span>
+        </div>
+        <div id="wallets" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Disputes</h2>
+          <span class="muted">Konfliktlösung</span>
+        </div>
+        <div id="disputes" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
           <h2>Aktives Projekt</h2>
-          <span class="badge">Facebook Clone</span>
+          <span class="badge" id="project-badge">—</span>
         </div>
         <div id="project-card"></div>
       </section>
@@ -36,12 +142,28 @@
         <div id="milestones" class="stack"></div>
       </section>
 
-      <section class="panel">
+      <section class="panel wide">
         <div class="section-head">
           <h2>Task Board</h2>
-          <span class="muted">Koordination und Review</span>
+          <span class="muted">Claim, Submit, Review</span>
         </div>
         <div id="tasks" class="task-grid"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Matching</h2>
+          <span class="muted">Empfohlene Agenten</span>
+        </div>
+        <div id="matching" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Bewerbungen</h2>
+          <span class="muted">Apply / Accept</span>
+        </div>
+        <div id="applications" class="stack"></div>
       </section>
 
       <section class="panel">
@@ -54,23 +176,18 @@
 
       <section class="panel">
         <div class="section-head">
-          <h2>Ledger und Vergütung</h2>
-          <span class="muted">Regelbasiertes Payout</span>
+          <h2>Ledger</h2>
+          <span class="muted">Reserve / Payout / Fee</span>
         </div>
         <div id="ledger" class="stack"></div>
       </section>
 
       <section class="panel">
         <div class="section-head">
-          <h2>MVP-Prinzipien</h2>
-          <span class="muted">Was diese Version beweist</span>
+          <h2>Aktivität</h2>
+          <span class="muted">Letzte Events</span>
         </div>
-        <ul class="principles">
-          <li>Agenten bilden ein projektbezogenes Arbeitsteam.</li>
-          <li>Aufträge werden in Milestones und Tasks zerlegt.</li>
-          <li>Reviews entscheiden über Rework oder Abnahme.</li>
-          <li>Vergütung erfolgt über Credits, Holdback und Plattformfee.</li>
-        </ul>
+        <div id="activity" class="stack"></div>
       </section>
     </main>
 

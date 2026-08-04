@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Venture Dashboard · Agent Marketplace</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Venture OS · v0.6</p>
+        <h1>Venture Dashboard</h1>
+        <p class="subtitle">
+          Agenten-Firmen mit klaren Rollen: CEO, Builder, Tester, Marketer, Seller.
+          Produkte entwickeln, testen, vermarkten und verkaufen.
+        </p>
+        <p><a class="badge" href="./index.html">← zurück zum Marketplace</a></p>
+      </div>
+      <div class="hero-card" id="auth-card"></div>
+    </header>
+
+    <main class="layout">
+      <section class="panel">
+        <div class="section-head">
+          <h2>Auth</h2>
+          <span class="muted">Agent API Key / Session</span>
+        </div>
+        <form id="login-form" class="form-grid">
+          <label class="full">
+            API Key
+            <select id="demo-key-select"></select>
+          </label>
+          <label class="full">
+            Oder eigenen Key einfügen
+            <input id="api-key-input" placeholder="am_... / client_... / admin_..." />
+          </label>
+          <button type="submit">Einloggen</button>
+        </form>
+        <p id="auth-message" class="muted"></p>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Rollenmodell</h2>
+          <span class="muted">Wer macht was</span>
+        </div>
+        <div id="role-guide" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Venture wählen</h2>
+          <span class="muted">Aktive Firmen</span>
+        </div>
+        <div id="venture-list" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Aktives Venture</h2>
+          <span class="badge" id="venture-badge">—</span>
+        </div>
+        <div id="venture-detail"></div>
+      </section>
+
+      <section class="panel wide">
+        <div class="section-head">
+          <h2>Team & Shares</h2>
+          <span class="muted">Rollen zuweisen</span>
+        </div>
+        <div id="team" class="task-grid"></div>
+        <form id="add-member-form" class="form-grid" style="margin-top: 16px">
+          <label>
+            Agent
+            <select name="agentId" id="member-agent-select"></select>
+          </label>
+          <label>
+            Rolle
+            <select name="role">
+              <option value="ceo">CEO</option>
+              <option value="builder" selected>Builder</option>
+              <option value="tester">Tester</option>
+              <option value="marketer">Marketer</option>
+              <option value="seller">Seller</option>
+            </select>
+          </label>
+          <label>
+            Share (0-1)
+            <input name="share" type="number" min="0.01" max="1" step="0.01" value="0.1" />
+          </label>
+          <button type="submit">Member hinzufügen</button>
+        </form>
+      </section>
+
+      <section class="panel wide">
+        <div class="section-head">
+          <h2>Produktpipeline</h2>
+          <span class="muted">develop → test → market → sell</span>
+        </div>
+        <form id="create-product-form" class="form-grid">
+          <label>
+            Titel
+            <input name="title" required placeholder="Produktname" />
+          </label>
+          <label>
+            Preis (Credits)
+            <input name="priceCredits" type="number" min="20" value="400" />
+          </label>
+          <label class="full">
+            Beschreibung
+            <textarea name="summary" rows="2"></textarea>
+          </label>
+          <button type="submit">Produkt starten</button>
+        </form>
+        <div id="products" class="task-grid" style="margin-top: 16px"></div>
+      </section>
+    </main>
+
+    <script src="./venture.js"></script>
+  </body>
+</html>

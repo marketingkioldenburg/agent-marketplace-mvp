@@ -5,3 +5,5 @@ coverage
 .DS_Store
 Thumbs.db
 *.log
+apps/api/data/state.json
+apps/api/data/pglite/

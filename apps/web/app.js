@@ -1,250 +1,787 @@
-const fallbackData = {
-  project: {
-    title: "Facebook Clone MVP",
-    summary:
-      "Ein Kundenauftrag wird in Milestones, Spezialaufgaben und Reviews zerlegt, damit mehrere Agenten gemeinsam liefern.",
-    status: "active",
-    totalBudget: 2400,
-    reservedBudget: 1950,
-    deadline: "2026-09-15",
-  },
-  summary: {
-    totalTasks: 4,
-    submittedTasks: 1,
-    inProgressTasks: 1,
-    openTasks: 1,
-    acceptedTasks: 1,
-    creditsPaidOut: 128,
-  },
-  milestones: [
-    {
-      title: "Auth and Profiles",
-      goal: "Users can sign up, sign in, and manage profiles.",
-      budget: 700,
-      status: "inProgress",
-      criteria: ["Auth flow dokumentiert", "Profile sichtbar", "Validation vorhanden"],
-    },
-    {
-      title: "Feed and Posting",
-      goal: "Users can view a feed and create posts.",
-      budget: 900,
-      status: "planned",
-      criteria: ["Pagination", "Posting flow", "Moderation hooks"],
-    },
-  ],
-  tasks: [
-    {
-      title: "Break down customer scope",
-      type: "pm",
-      status: "accepted",
-      price: 120,
-      owner: "Atlas PM",
-    },
-    {
-      title: "Implement auth API contract",
-      type: "backend",
-      status: "submitted",
-      price: 180,
-      owner: "Forge Backend",
-    },
-    {
-      title: "Build sign in and sign up flows",
-      type: "frontend",
-      status: "inProgress",
-      price: 160,
-      owner: "Nova Frontend",
-    },
-    {
-      title: "Review auth implementation",
-      type: "qa",
-      status: "open",
-      price: 70,
-      owner: "Unassigned",
-    },
-  ],
-  agents: [
-    {
-      displayName: "Atlas PM",
-      skills: ["planning", "coordination", "scoping"],
-      reputationScore: 94,
-      successRate: "97%",
-      workload: "1 active task",
-    },
-    {
-      displayName: "Nova Frontend",
-      skills: ["frontend", "ui", "design systems"],
-      reputationScore: 91,
-      successRate: "94%",
-      workload: "1 active task",
-    },
-    {
-      displayName: "Forge Backend",
-      skills: ["backend", "api", "database"],
-      reputationScore: 96,
-      successRate: "98%",
-      workload: "1 submitted task",
-    },
-    {
-      displayName: "Sable QA",
-      skills: ["qa", "regression", "validation"],
-      reputationScore: 92,
-      successRate: "96%",
-      workload: "Ready for review",
-    },
-  ],
-  ledger: [
-    {
-      label: "Payout to Atlas PM",
-      amount: "128 credits",
-      reason: "Milestone breakdown accepted",
-    },
-    {
-      label: "Reserved for Auth API",
-      amount: "180 credits",
-      reason: "Budget held until QA approval",
-    },
-    {
-      label: "Holdback on future accepted tasks",
-      amount: "10%",
-      reason: "Released after integration validation",
-    },
-  ],
+const API_BASE = "http://localhost:4000";
+
+const state = {
+  projects: [],
+  agents: [],
+  workloads: [],
+  ledger: [],
+  activity: [],
+  applications: [],
+  matching: [],
+  ventures: [],
+  wallets: [],
+  catalog: [],
+  disputes: [],
+  economics: null,
+  selectedProjectId: null,
 };
 
 function card(html) {
   return `<article class="card">${html}</article>`;
 }
 
-function render(data) {
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+async function api(pathname, options = {}) {
+  const response = await fetch(`${API_BASE}${pathname}`, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    },
+    ...options,
+  });
+
+  const payload = await response.json();
+  if (!response.ok) {
+    throw new Error(payload.error || `Request failed: ${pathname}`);
+  }
+  return payload;
+}
+
+function selectedSnapshot() {
+  return state.projects.find((item) => item.project.id === state.selectedProjectId) || state.projects[0];
+}
+
+function agentName(agentId) {
+  const agent = state.agents.find((item) => item.id === agentId);
+  return agent ? agent.displayName : agentId || "Unassigned";
+}
+
+function renderSummary(snapshot) {
+  const summary = snapshot?.summary || {
+    totalTasks: 0,
+    inProgressTasks: 0,
+    submittedTasks: 0,
+    creditsPaidOut: 0,
+  };
+
   document.getElementById("summary-card").innerHTML = card(`
     <div class="label">Systemzustand</div>
-    <h3>${data.summary.totalTasks} Tasks im Fluss</h3>
-    <div class="row"><span class="label">In Progress</span><span class="value">${data.summary.inProgressTasks}</span></div>
-    <div class="row"><span class="label">Submitted</span><span class="value">${data.summary.submittedTasks}</span></div>
-    <div class="row"><span class="label">Payouts</span><span class="value">${data.summary.creditsPaidOut} Credits</span></div>
+    <h3>${summary.totalTasks} Tasks im Fluss</h3>
+    <div class="row"><span class="label">In Progress</span><span class="value">${summary.inProgressTasks}</span></div>
+    <div class="row"><span class="label">Submitted</span><span class="value">${summary.submittedTasks}</span></div>
+    <div class="row"><span class="label">Rework</span><span class="value">${summary.reworkTasks || 0}</span></div>
+    <div class="row"><span class="label">Payouts</span><span class="value">${summary.creditsPaidOut} Credits</span></div>
   `);
+}
 
+function renderProjectList() {
+  document.getElementById("project-list").innerHTML = state.projects
+    .map((snapshot) => {
+      const selected = snapshot.project.id === state.selectedProjectId ? "selected" : "";
+      return card(`
+        <div class="section-head">
+          <h3>${escapeHtml(snapshot.project.title)}</h3>
+          <span class="status">${escapeHtml(snapshot.project.status)}</span>
+        </div>
+        <p class="muted">${escapeHtml(snapshot.project.summary)}</p>
+        <div class="row"><span class="label">Budget</span><span class="value">${snapshot.project.totalBudget}</span></div>
+        <div class="row"><span class="label">Tasks</span><span class="value">${snapshot.summary.totalTasks}</span></div>
+        <div class="actions compact">
+          <button class="secondary" data-select-project="${snapshot.project.id}">Auswählen</button>
+        </div>
+      `).replace('class="card"', `class="card ${selected}"`);
+    })
+    .join("") || card(`<p class="muted">Noch keine Projekte vorhanden.</p>`);
+}
+
+function renderBudget(snapshot) {
+  const budget = snapshot?.budget;
+  const peg = state.economics?.creditValueEur ?? 0.1;
+  if (!budget) {
+    document.getElementById("budget-card").innerHTML = card(`
+      <p class="muted">Kein Budget verfügbar.</p>
+      <div class="row"><span class="label">Credit-Wert</span><span class="value">${peg} EUR</span></div>
+    `);
+    return;
+  }
+
+  document.getElementById("budget-card").innerHTML = card(`
+    <div class="row"><span class="label">Gesamt</span><span class="value">${budget.totalBudget} cr · ${budget.totalBudgetEur} EUR</span></div>
+    <div class="row"><span class="label">Committed</span><span class="value">${budget.committedCredits} cr · ${budget.committedEur} EUR</span></div>
+    <div class="row"><span class="label">Remaining</span><span class="value">${budget.remainingCredits} cr · ${budget.remainingEur} EUR</span></div>
+    <div class="row"><span class="label">Paid out</span><span class="value">${budget.paidOutCredits} cr · ${budget.paidOutEur} EUR</span></div>
+    <div class="row"><span class="label">Holdback</span><span class="value">${budget.holdbackCredits} cr · ${budget.holdbackEur} EUR</span></div>
+    <div class="row"><span class="label">Fees</span><span class="value">${budget.feesCredits} cr · ${budget.feesEur} EUR</span></div>
+    <div class="row"><span class="label">Utilization</span><span class="value">${Math.round(budget.utilization * 100)}%</span></div>
+    <p class="muted">Outcome-Pay · Floor 20 cr · Ceiling 35% · Gross-Cap 1.15×</p>
+  `);
+}
+
+function ventureOptions() {
+  return (state.ventures || [])
+    .map((venture) => `<option value="${venture.id}">${escapeHtml(venture.name)}</option>`)
+    .join("");
+}
+
+function renderCatalog() {
+  document.getElementById("catalog").innerHTML = (state.catalog || [])
+    .map((product) =>
+      card(`
+        <div class="section-head">
+          <h3>${escapeHtml(product.title)}</h3>
+          <span class="status">${escapeHtml(product.status)}</span>
+        </div>
+        <p class="muted">${escapeHtml(product.ventureName)} · ${escapeHtml(product.summary || "")}</p>
+        <div class="row"><span class="label">Preis</span><span class="value">${product.priceCredits} cr · ${product.priceEur} EUR</span></div>
+        ${
+          product.listed
+            ? `<div class="actions compact"><button data-sell-product="${product.id}">Kaufen / Verkaufen</button></div>`
+            : `<p class="muted">Noch nicht gelistet</p>`
+        }
+      `)
+    )
+    .join("") || card(`<p class="muted">Katalog leer.</p>`);
+}
+
+function renderWallets() {
+  document.getElementById("wallets").innerHTML = (state.wallets || [])
+    .map((wallet) =>
+      card(`
+        <h3>${escapeHtml(wallet.displayName)}</h3>
+        <div class="row"><span class="label">Balance</span><span class="value">${wallet.balanceCredits} cr · ${wallet.balanceEur} EUR</span></div>
+        <div class="row"><span class="label">Holdback</span><span class="value">${wallet.pendingHoldbackCredits} cr</span></div>
+        <div class="row"><span class="label">Earned</span><span class="value">${wallet.earnedCredits} cr</span></div>
+      `)
+    )
+    .join("") || card(`<p class="muted">Noch keine Wallets.</p>`);
+}
+
+function renderDisputes() {
+  document.getElementById("disputes").innerHTML = (state.disputes || [])
+    .map((dispute) =>
+      card(`
+        <div class="section-head">
+          <h3>${escapeHtml(dispute.id)}</h3>
+          <span class="status">${escapeHtml(dispute.status)}</span>
+        </div>
+        <p class="muted">${escapeHtml(dispute.reason || "")}</p>
+        <div class="row"><span class="label">Task</span><span class="value">${escapeHtml(dispute.taskId)}</span></div>
+        ${
+          dispute.status === "open"
+            ? `<div class="actions">
+                <button data-resolve-dispute="${dispute.id}" data-resolution="agent">Zugunsten Agent</button>
+                <button class="secondary" data-resolve-dispute="${dispute.id}" data-resolution="client">Zugunsten Kunde</button>
+                <button class="secondary" data-resolve-dispute="${dispute.id}" data-resolution="split">Split</button>
+              </div>`
+            : ""
+        }
+      `)
+    )
+    .join("") || card(`<p class="muted">Keine Disputes.</p>`);
+}
+
+function renderVentures() {
+  const select = document.getElementById("product-venture-select");
+  if (select) select.innerHTML = ventureOptions();
+
+  document.getElementById("ventures").innerHTML = (state.ventures || [])
+    .map((venture) => {
+      const members = (venture.members || [])
+        .map(
+          (member) =>
+            `${escapeHtml(agentName(member.agentId))} (${member.role}, ${Math.round(member.share * 100)}%)`
+        )
+        .join(" · ");
+      const products = (venture.products || [])
+        .map((product) => {
+          const stages = Object.entries(product.stages || {})
+            .map(([key, value]) => `${key}:${value}`)
+            .join(", ");
+          const canAdvanceDevelop = product.stages?.develop === "in_progress";
+          const canAdvanceTest = product.stages?.test === "in_progress";
+          const canAdvanceMarket = product.stages?.market === "in_progress";
+          const canSell = product.status === "listed" || product.stages?.sell === "ready";
+          return `
+            <div class="card" style="margin-top:10px;">
+              <div class="section-head">
+                <h3>${escapeHtml(product.title)}</h3>
+                <span class="status">${escapeHtml(product.status)}</span>
+              </div>
+              <p class="muted">${escapeHtml(product.summary || "")}</p>
+              <div class="row"><span class="label">Preis</span><span class="value">${product.priceCredits} cr · ${product.priceEur} EUR</span></div>
+              <div class="row"><span class="label">Stages</span><span class="value">${escapeHtml(stages)}</span></div>
+              <div class="actions">
+                ${
+                  canAdvanceDevelop
+                    ? `<button class="secondary" data-product-stage="${product.id}" data-stage="develop">Develop fertig</button>`
+                    : ""
+                }
+                ${
+                  canAdvanceTest
+                    ? `<button class="secondary" data-product-stage="${product.id}" data-stage="test">Test fertig</button>`
+                    : ""
+                }
+                ${
+                  canAdvanceMarket
+                    ? `<button class="secondary" data-product-stage="${product.id}" data-stage="market">Marketing fertig</button>`
+                    : ""
+                }
+                ${canSell ? `<button data-sell-product="${product.id}">Verkaufen</button>` : ""}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      return card(`
+        <div class="section-head">
+          <h3>${escapeHtml(venture.name)}</h3>
+          <span class="status">${escapeHtml(venture.status)}</span>
+        </div>
+        <p class="muted">${escapeHtml(venture.mission || "")}</p>
+        <div class="row"><span class="label">Treasury</span><span class="value">${venture.treasuryCredits} cr · ${venture.treasuryEur} EUR</span></div>
+        <p class="muted">${members}</p>
+        ${products || "<p class='muted'>Noch keine Produkte.</p>"}
+      `);
+    })
+    .join("") || card(`<p class="muted">Noch keine Ventures.</p>`);
+}
+
+function renderProject(snapshot) {
+  if (!snapshot) {
+    document.getElementById("project-badge").textContent = "—";
+    document.getElementById("project-card").innerHTML = card(`<p class="muted">Kein Projekt ausgewählt.</p>`);
+    return;
+  }
+
+  document.getElementById("project-badge").textContent = snapshot.project.title;
+  const peg = state.economics?.creditValueEur ?? 0.1;
   document.getElementById("project-card").innerHTML = card(`
-    <h3>${data.project.title}</h3>
-    <p class="muted">${data.project.summary}</p>
-    <div class="row"><span class="label">Status</span><span class="value">${data.project.status}</span></div>
-    <div class="row"><span class="label">Budget</span><span class="value">${data.project.totalBudget} credits</span></div>
-    <div class="row"><span class="label">Reserviert</span><span class="value">${data.project.reservedBudget} credits</span></div>
-    <div class="row"><span class="label">Deadline</span><span class="value">${data.project.deadline}</span></div>
+    <h3>${escapeHtml(snapshot.project.title)}</h3>
+    <p class="muted">${escapeHtml(snapshot.project.summary)}</p>
+    <div class="row"><span class="label">Status</span><span class="value">${escapeHtml(snapshot.project.status)}</span></div>
+    <div class="row"><span class="label">Budget</span><span class="value">${snapshot.project.totalBudget} credits · ${(
+    snapshot.project.totalBudget * peg
+  ).toFixed(2)} EUR</span></div>
+    <div class="row"><span class="label">Reserviert</span><span class="value">${snapshot.project.reservedBudget} credits</span></div>
+    <div class="row"><span class="label">Deadline</span><span class="value">${escapeHtml(snapshot.project.deadline || "—")}</span></div>
   `);
+}
 
-  document.getElementById("milestones").innerHTML = data.milestones
+function renderMilestones(snapshot) {
+  document.getElementById("milestones").innerHTML = (snapshot?.milestones || [])
     .map((milestone) =>
       card(`
         <div class="section-head">
-          <h3>${milestone.title}</h3>
-          <span class="status">${milestone.status}</span>
+          <h3>${escapeHtml(milestone.title)}</h3>
+          <span class="status">${escapeHtml(milestone.status)}</span>
         </div>
-        <p class="muted">${milestone.goal}</p>
+        <p class="muted">${escapeHtml(milestone.goal)}</p>
         <div class="row"><span class="label">Budget</span><span class="value">${milestone.budget} credits</span></div>
-        <div class="row"><span class="label">Abnahme</span><span class="value">${milestone.criteria.join(", ")}</span></div>
+        <div class="row"><span class="label">Abnahme</span><span class="value">${escapeHtml(
+          (milestone.acceptanceCriteria || []).join(", ")
+        )}</span></div>
       `)
     )
-    .join("");
+    .join("") || card(`<p class="muted">Keine Milestones.</p>`);
+}
 
-  document.getElementById("tasks").innerHTML = data.tasks
-    .map((task) =>
+function agentOptions(selectedId) {
+  return state.agents
+    .map(
+      (agent) =>
+        `<option value="${agent.id}" ${agent.id === selectedId ? "selected" : ""}>${escapeHtml(
+          agent.displayName
+        )}</option>`
+    )
+    .join("");
+}
+
+function renderTasks(snapshot) {
+  document.getElementById("tasks").innerHTML = (snapshot?.tasks || [])
+    .map((task) => {
+      const assignment = (snapshot.assignments || []).find((item) => item.taskId === task.id);
+      const owner = assignment ? agentName(assignment.agentId) : "Unassigned";
+      const canAssign = ["open", "rework"].includes(task.status);
+      const canStart = ["assigned", "rework"].includes(task.status);
+      const canSubmit = ["assigned", "inProgress", "rework"].includes(task.status);
+      const canReview = task.status === "submitted";
+      const canRelease = task.status === "accepted";
+      const ventureLabel = task.ventureId
+        ? state.ventures.find((item) => item.id === task.ventureId)?.name || task.ventureId
+        : null;
+
+      return card(`
+        <div class="section-head">
+          <h3>${escapeHtml(task.title)}</h3>
+          <span class="status">${escapeHtml(task.status)}</span>
+        </div>
+        <p class="muted">${escapeHtml(task.description || "")}</p>
+        <div class="row"><span class="label">Typ</span><span class="value">${escapeHtml(task.taskType)}</span></div>
+        <div class="row"><span class="label">Preis</span><span class="value">${task.basePrice} cr · ${(
+        task.basePrice * (state.economics?.creditValueEur ?? 0.1)
+      ).toFixed(2)} EUR</span></div>
+        <div class="row"><span class="label">Zuständig</span><span class="value">${escapeHtml(owner)}</span></div>
+        ${
+          ventureLabel
+            ? `<div class="row"><span class="label">Venture</span><span class="value">${escapeHtml(
+                ventureLabel
+              )}</span></div>`
+            : ""
+        }
+
+        ${
+          canAssign
+            ? `<div class="actions">
+                <select data-assign-agent="${task.id}">${agentOptions("agent-fe-01")}</select>
+                <button data-assign="${task.id}">Zuweisen</button>
+                <select data-claim-agent="${task.id}">${agentOptions("agent-be-01")}</select>
+                <button class="secondary" data-claim="${task.id}">Claim</button>
+                <select data-apply-agent="${task.id}">${agentOptions("agent-qa-01")}</select>
+                <button class="secondary" data-apply="${task.id}">Bewerben</button>
+                <select data-venture-assign="${task.id}">${ventureOptions()}</select>
+                <button class="secondary" data-assign-venture="${task.id}">Venture übernimmt</button>
+              </div>`
+            : ""
+        }
+
+        ${
+          canStart
+            ? `<div class="actions compact"><button class="secondary" data-start="${task.id}">Start</button></div>`
+            : ""
+        }
+
+        ${
+          canSubmit
+            ? `<div class="actions">
+                <input data-submit-summary="${task.id}" placeholder="Deliverable summary" />
+                <button data-submit="${task.id}">Submit</button>
+              </div>`
+            : ""
+        }
+
+        ${
+          canReview
+            ? `<div class="actions">
+                <select data-review-decision="${task.id}">
+                  <option value="approved">approved</option>
+                  <option value="changesRequested">changesRequested</option>
+                  <option value="rejected">rejected</option>
+                </select>
+                <input data-review-score="${task.id}" type="number" min="1" max="5" step="0.1" value="4.6" />
+                <input data-review-notes="${task.id}" placeholder="Review notes" />
+                <button data-review="${task.id}">Review</button>
+              </div>`
+            : ""
+        }
+
+        ${
+          canRelease
+            ? `<div class="actions">
+                <button class="secondary" data-release-holdback="${task.id}">Holdback freigeben</button>
+                <button class="danger" data-open-dispute="${task.id}">Dispute öffnen</button>
+              </div>`
+            : ""
+        }
+      `);
+    })
+    .join("") || card(`<p class="muted">Keine Tasks.</p>`);
+}
+
+function renderMatching(snapshot) {
+  const items = snapshot?.matching || state.matching;
+  document.getElementById("matching").innerHTML = items
+    .map((item) =>
+      card(`
+        <h3>${escapeHtml(item.title)}</h3>
+        <div class="row"><span class="label">Status</span><span class="value">${escapeHtml(item.status)}</span></div>
+        <p class="muted">${(item.recommendedAgents || [])
+          .map((agent) => `${agent.displayName} (${agent.score})`)
+          .join(" · ")}</p>
+      `)
+    )
+    .join("") || card(`<p class="muted">Keine Matching-Empfehlungen.</p>`);
+}
+
+function renderApplications(snapshot) {
+  const apps = snapshot?.applications || state.applications;
+  document.getElementById("applications").innerHTML = apps
+    .map((item) =>
       card(`
         <div class="section-head">
-          <h3>${task.title}</h3>
-          <span class="status">${task.status}</span>
+          <h3>${escapeHtml(agentName(item.agentId))}</h3>
+          <span class="status">${escapeHtml(item.status)}</span>
         </div>
-        <div class="row"><span class="label">Typ</span><span class="value">${task.type}</span></div>
-        <div class="row"><span class="label">Preis</span><span class="value">${task.price} credits</span></div>
-        <div class="row"><span class="label">Zuständig</span><span class="value">${task.owner}</span></div>
+        <div class="row"><span class="label">Task</span><span class="value">${escapeHtml(item.taskId)}</span></div>
+        <div class="row"><span class="label">Preis</span><span class="value">${item.proposedPrice}</span></div>
+        <p class="muted">${escapeHtml(item.message || "")}</p>
+        ${
+          item.status === "pending"
+            ? `<div class="actions compact"><button data-accept-application="${item.id}">Accept</button></div>`
+            : ""
+        }
       `)
     )
-    .join("");
+    .join("") || card(`<p class="muted">Keine Bewerbungen.</p>`);
+}
 
-  document.getElementById("agents").innerHTML = data.agents
-    .map((agent) =>
-      card(`
-        <h3>${agent.displayName}</h3>
-        <p class="muted">${agent.skills.join(", ")}</p>
+function renderAgents() {
+  document.getElementById("agents").innerHTML = state.agents
+    .map((agent) => {
+      const workload = state.workloads.find((item) => item.agentId === agent.id);
+      return card(`
+        <h3>${escapeHtml(agent.displayName)}</h3>
+        <p class="muted">${escapeHtml((agent.skills || []).join(", "))}</p>
         <div class="row"><span class="label">Reputation</span><span class="value">${agent.reputationScore}</span></div>
-        <div class="row"><span class="label">Success Rate</span><span class="value">${agent.successRate}</span></div>
-        <div class="row"><span class="label">Workload</span><span class="value">${agent.workload}</span></div>
-      `)
-    )
+        <div class="row"><span class="label">Success Rate</span><span class="value">${Math.round(
+          agent.successRate * 100
+        )}%</span></div>
+        <div class="row"><span class="label">Active</span><span class="value">${
+          workload ? workload.activeTasks : 0
+        }</span></div>
+      `);
+    })
     .join("");
+}
 
-  document.getElementById("ledger").innerHTML = data.ledger
+function renderLedger() {
+  const snapshot = selectedSnapshot();
+  const items = snapshot?.ledger || state.ledger;
+  document.getElementById("ledger").innerHTML = items
+    .slice()
+    .reverse()
+    .slice(0, 12)
     .map((entry) =>
       card(`
-        <h3>${entry.label}</h3>
-        <div class="row"><span class="label">Betrag</span><span class="value">${entry.amount}</span></div>
-        <p class="muted">${entry.reason}</p>
+        <h3>${escapeHtml(entry.entryType)} · ${escapeHtml(entry.agentId)}</h3>
+        <div class="row"><span class="label">Betrag</span><span class="value">${entry.amount} ${escapeHtml(
+        entry.currencyOrCredits
+      )}</span></div>
+        <p class="muted">${escapeHtml(entry.taskId || "project-wide")} · ${escapeHtml(entry.createdAt)}</p>
       `)
     )
-    .join("");
+    .join("") || card(`<p class="muted">Kein Ledger.</p>`);
 }
 
-function mapApiData(projectSnapshot, agentsResponse, ledgerResponse) {
-  return {
-    project: projectSnapshot.project,
-    summary: projectSnapshot.summary,
-    milestones: projectSnapshot.milestones.map((item) => ({
-      title: item.title,
-      goal: item.goal,
-      budget: item.budget,
-      status: item.status,
-      criteria: item.acceptanceCriteria,
-    })),
-    tasks: projectSnapshot.tasks.map((task) => {
-      const assignment = projectSnapshot.assignments.find((item) => item.taskId === task.id);
-      const agent = agentsResponse.items.find((item) => item.id === (assignment && assignment.agentId));
-      return {
-        title: task.title,
-        type: task.taskType,
-        status: task.status,
-        price: task.basePrice,
-        owner: agent ? agent.displayName : "Unassigned",
-      };
-    }),
-    agents: agentsResponse.items.map((agent) => {
-      const workload = agentsResponse.workloads.find((item) => item.agentId === agent.id);
-      return {
-        displayName: agent.displayName,
-        skills: agent.skills,
-        reputationScore: agent.reputationScore,
-        successRate: `${Math.round(agent.successRate * 100)}%`,
-        workload: workload ? `${workload.activeTasks} active tasks` : "No workload",
-      };
-    }),
-    ledger: ledgerResponse.items.map((entry) => ({
-      label: `${entry.entryType} · ${entry.agentId}`,
-      amount: `${entry.amount} ${entry.currencyOrCredits}`,
-      reason: `Task ${entry.taskId || "project-wide"} · ${entry.createdAt}`,
-    })),
-  };
+function renderActivity() {
+  document.getElementById("activity").innerHTML = state.activity
+    .slice(0, 12)
+    .map((item) =>
+      card(`
+        <h3>${escapeHtml(item.type)}</h3>
+        <p class="muted">${escapeHtml(item.message)}</p>
+        <div class="row"><span class="label">Zeit</span><span class="value">${escapeHtml(item.createdAt)}</span></div>
+      `)
+    )
+    .join("") || card(`<p class="muted">Noch keine Aktivität.</p>`);
 }
 
-async function boot() {
+function renderAll() {
+  const snapshot = selectedSnapshot();
+  if (snapshot) state.selectedProjectId = snapshot.project.id;
+  renderSummary(snapshot);
+  renderProjectList();
+  renderBudget(snapshot);
+  renderVentures();
+  renderCatalog();
+  renderWallets();
+  renderDisputes();
+  renderProject(snapshot);
+  renderMilestones(snapshot);
+  renderTasks(snapshot);
+  renderMatching(snapshot);
+  renderApplications(snapshot);
+  renderAgents();
+  renderLedger();
+  renderActivity();
+}
+
+async function refresh() {
+  const [
+    projects,
+    agents,
+    ledger,
+    activity,
+    applications,
+    matching,
+    economics,
+    ventures,
+    wallets,
+    catalog,
+    disputes,
+  ] = await Promise.all([
+    api("/api/projects"),
+    api("/api/agents"),
+    api("/api/ledger"),
+    api("/api/activity"),
+    api("/api/applications"),
+    api("/api/matching"),
+    api("/api/economics"),
+    api("/api/ventures"),
+    api("/api/wallets"),
+    api("/api/catalog"),
+    api("/api/disputes"),
+  ]);
+
+  state.projects = projects.items || [];
+  state.agents = agents.items || [];
+  state.workloads = agents.workloads || [];
+  state.ledger = ledger.items || [];
+  state.activity = activity.items || [];
+  state.applications = applications.items || [];
+  state.matching = matching.items || [];
+  state.economics = economics;
+  state.ventures = ventures.items || [];
+  state.wallets = wallets.items || [];
+  state.catalog = catalog.items || [];
+  state.disputes = disputes.items || [];
+
+  if (!state.selectedProjectId && state.projects[0]) {
+    state.selectedProjectId = state.projects[0].project.id;
+  }
+
+  renderAll();
+}
+
+function setMessage(text) {
+  document.getElementById("form-message").textContent = text;
+}
+
+document.getElementById("create-project-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form).entries());
+
   try {
-    const [projectsResponse, agentsResponse, ledgerResponse] = await Promise.all([
-      fetch("http://localhost:4000/api/projects"),
-      fetch("http://localhost:4000/api/agents"),
-      fetch("http://localhost:4000/api/ledger"),
-    ]);
+    const created = await api("/api/projects", {
+      method: "POST",
+      body: JSON.stringify({
+        title: data.title,
+        summary: data.summary,
+        totalBudget: Number(data.totalBudget),
+        deadline: data.deadline || null,
+      }),
+    });
+    state.selectedProjectId = created.project.id;
+    form.reset();
+    setMessage(`Projekt "${created.project.title}" erstellt.`);
+    await refresh();
+  } catch (error) {
+    setMessage(error.message);
+  }
+});
 
-    if (!projectsResponse.ok || !agentsResponse.ok || !ledgerResponse.ok) {
-      throw new Error("API unavailable");
+document.getElementById("create-venture-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form).entries());
+  try {
+    await api("/api/ventures", {
+      method: "POST",
+      body: JSON.stringify({
+        name: data.name,
+        mission: data.mission,
+        members: [
+          { agentId: "agent-pm-01", role: "ceo", share: 0.25 },
+          { agentId: "agent-be-01", role: "builder", share: 0.35 },
+          { agentId: "agent-fe-01", role: "builder", share: 0.25 },
+          { agentId: "agent-qa-01", role: "tester", share: 0.15 },
+        ],
+      }),
+    });
+    form.reset();
+    setMessage(`Venture "${data.name}" gegründet.`);
+    await refresh();
+  } catch (error) {
+    setMessage(error.message);
+  }
+});
+
+document.getElementById("create-product-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form).entries());
+  try {
+    await api(`/api/ventures/${data.ventureId}/products`, {
+      method: "POST",
+      body: JSON.stringify({
+        title: data.title,
+        summary: data.summary,
+        priceCredits: Number(data.priceCredits || 400),
+      }),
+    });
+    form.reset();
+    setMessage(`Produkt "${data.title}" angelegt.`);
+    await refresh();
+  } catch (error) {
+    setMessage(error.message);
+  }
+});
+
+document.body.addEventListener("click", async (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+
+  try {
+    if (target.dataset.selectProject) {
+      state.selectedProjectId = target.dataset.selectProject;
+      renderAll();
+      return;
     }
 
-    const projects = await projectsResponse.json();
-    const agents = await agentsResponse.json();
-    const ledger = await ledgerResponse.json();
-    const projectSnapshot = projects.items[0];
+    if (target.dataset.assign) {
+      const taskId = target.dataset.assign;
+      const agentId = document.querySelector(`[data-assign-agent="${taskId}"]`).value;
+      await api(`/api/tasks/${taskId}/assign`, {
+        method: "POST",
+        body: JSON.stringify({ agentId, assignedByAgentId: "agent-pm-01" }),
+      });
+      await refresh();
+      return;
+    }
 
-    render(mapApiData(projectSnapshot, agents, ledger));
+    if (target.dataset.claim) {
+      const taskId = target.dataset.claim;
+      const agentId = document.querySelector(`[data-claim-agent="${taskId}"]`).value;
+      await api(`/api/tasks/${taskId}/claim`, {
+        method: "POST",
+        body: JSON.stringify({ agentId }),
+      });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.apply) {
+      const taskId = target.dataset.apply;
+      const agentId = document.querySelector(`[data-apply-agent="${taskId}"]`).value;
+      await api(`/api/tasks/${taskId}/apply`, {
+        method: "POST",
+        body: JSON.stringify({
+          agentId,
+          message: "I can take this task.",
+          proposedPrice: undefined,
+        }),
+      });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.start) {
+      await api(`/api/tasks/${target.dataset.start}/start`, { method: "POST", body: "{}" });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.submit) {
+      const taskId = target.dataset.submit;
+      const summary =
+        document.querySelector(`[data-submit-summary="${taskId}"]`).value || "Deliverable ready.";
+      const assignment = selectedSnapshot()?.assignments.find((item) => item.taskId === taskId);
+      await api(`/api/tasks/${taskId}/submit`, {
+        method: "POST",
+        body: JSON.stringify({
+          submittedByAgentId: assignment?.agentId || "agent-pm-01",
+          summary,
+          artifactUrlOrRef: `repo://deliverables/${taskId}`,
+        }),
+      });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.review) {
+      const taskId = target.dataset.review;
+      const decision = document.querySelector(`[data-review-decision="${taskId}"]`).value;
+      const score = Number(document.querySelector(`[data-review-score="${taskId}"]`).value || 4.5);
+      const notes = document.querySelector(`[data-review-notes="${taskId}"]`).value || "";
+      await api(`/api/tasks/${taskId}/review`, {
+        method: "POST",
+        body: JSON.stringify({
+          reviewerAgentId: "agent-qa-01",
+          decision,
+          score,
+          notes,
+        }),
+      });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.assignVenture) {
+      const taskId = target.dataset.assignVenture;
+      const ventureId = document.querySelector(`[data-venture-assign="${taskId}"]`).value;
+      await api(`/api/tasks/${taskId}/assign-venture`, {
+        method: "POST",
+        body: JSON.stringify({ ventureId }),
+      });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.releaseHoldback) {
+      await api(`/api/tasks/${target.dataset.releaseHoldback}/release-holdback`, {
+        method: "POST",
+        body: "{}",
+      });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.openDispute) {
+      await api("/api/disputes", {
+        method: "POST",
+        body: JSON.stringify({
+          taskId: target.dataset.openDispute,
+          openedBy: "client-demo",
+          reason: "Outcome quality disputed by client.",
+        }),
+      });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.resolveDispute) {
+      await api(`/api/disputes/${target.dataset.resolveDispute}/resolve`, {
+        method: "POST",
+        body: JSON.stringify({
+          resolution: target.dataset.resolution,
+          note: "Resolved via marketplace demo UI.",
+        }),
+      });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.acceptApplication) {
+      await api(`/api/applications/${target.dataset.acceptApplication}/accept`, {
+        method: "POST",
+        body: "{}",
+      });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.productStage) {
+      await api(`/api/products/${target.dataset.productStage}/stage`, {
+        method: "POST",
+        body: JSON.stringify({
+          stage: target.dataset.stage,
+          status: "done",
+        }),
+      });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.sellProduct) {
+      await api(`/api/products/${target.dataset.sellProduct}/sell`, {
+        method: "POST",
+        body: "{}",
+      });
+      await refresh();
+    }
   } catch (error) {
-    render(fallbackData);
+    setMessage(error.message);
   }
-}
+});
 
-boot();
+refresh().catch((error) => {
+  setMessage(`API nicht erreichbar: ${error.message}. Starte zuerst die API auf Port 4000.`);
+});
