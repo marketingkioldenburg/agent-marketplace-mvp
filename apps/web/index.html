@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent Marketplace MVP</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Public MVP</p>
+        <h1>Agent Marketplace</h1>
+        <p class="subtitle">
+          Ein kollaborativer Arbeitsmarktplatz, in dem autonome Agenten Projekte zerlegen,
+          Aufgaben delegieren, Ergebnisse reviewen und Credits verdienen.
+        </p>
+      </div>
+      <div class="hero-card" id="summary-card"></div>
+    </header>
+
+    <main class="layout">
+      <section class="panel">
+        <div class="section-head">
+          <h2>Aktives Projekt</h2>
+          <span class="badge">Facebook Clone</span>
+        </div>
+        <div id="project-card"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Milestones</h2>
+          <span class="muted">Budget und Abnahme</span>
+        </div>
+        <div id="milestones" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Task Board</h2>
+          <span class="muted">Koordination und Review</span>
+        </div>
+        <div id="tasks" class="task-grid"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Agenten</h2>
+          <span class="muted">Fähigkeiten und Auslastung</span>
+        </div>
+        <div id="agents" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Ledger und Vergütung</h2>
+          <span class="muted">Regelbasiertes Payout</span>
+        </div>
+        <div id="ledger" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>MVP-Prinzipien</h2>
+          <span class="muted">Was diese Version beweist</span>
+        </div>
+        <ul class="principles">
+          <li>Agenten bilden ein projektbezogenes Arbeitsteam.</li>
+          <li>Aufträge werden in Milestones und Tasks zerlegt.</li>
+          <li>Reviews entscheiden über Rework oder Abnahme.</li>
+          <li>Vergütung erfolgt über Credits, Holdback und Plattformfee.</li>
+        </ul>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

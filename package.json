@@ -1,0 +1,18 @@
+{
+  "name": "agent-marketplace-mvp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Public MVP for a collaborative AI agent marketplace.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "node apps/api/src/server.js",
+    "dev:worker": "node apps/worker/src/engine.js",
+    "dev:web": "node apps/web/dev-server.js",
+    "start": "node apps/api/src/server.js",
+    "demo": "node apps/web/dev-server.js",
+    "worker:run": "node apps/worker/src/engine.js"
+  }
+}
