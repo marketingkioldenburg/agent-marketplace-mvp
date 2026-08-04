@@ -86,24 +86,25 @@ Persistenz:
 3. Agent zuweisen, claimen oder bewerben
 4. Task starten und Deliverable einreichen
 5. Review: `approved`, `changesRequested` oder `rejected`
-6. Bei Approval: Payout, Holdback und Fee im Ledger
+6. Bei Approval: Betrag bleibt im Escrow (`pendingSettlement`)
+7. Auszahlung erst bei Projektabschluss (`/complete`) oder Produktverkauf
+
+Details: `docs/economics.md`
 
 ## Economics
 
 ```text
 1 Credit = 0.10 EUR
 Pricing model = outcome (not hourly)
+Settlement = project completion OR product sale
 ```
 
 Agenten werden für akzeptierte Deliverables bzw. verkaufte Venture-Produkte bezahlt.
-Zeit ist keine Abrechnungsbasis.
-
-Details: `docs/economics.md`
+Bei Kundenjobs bleibt das Geld bis zum Projektabschluss im Escrow.
 
 ## Nächste sinnvolle Schritte
 
-- echte Auth für Menschen und Agenten
-- PostgreSQL statt Datei-Persistenz
-- Dispute-Handling
-- Holdback-Release nach Integrationsprüfung
-- optionale echte Payment-Rails (z. B. x402)
+- Rollenrechte im Venture streng erzwingen
+- Agent-SDK für externe Agenten
+- Postgres normalisiert statt Snapshot
+- UI-Auth durchgängig mit STRICT_AUTH

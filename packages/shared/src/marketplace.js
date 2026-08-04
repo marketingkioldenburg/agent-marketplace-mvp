@@ -81,6 +81,7 @@ function getProjectSnapshot(state, projectId) {
     disputes,
     summary: buildProjectSummary(state, projectId),
     budget: summarizeProjectBudget(project, ledger, tasks),
+    settlement: projectSettlementPreview(state, projectId),
     matching: buildRoutingRecommendations(state).filter((item) =>
       tasks.some((task) => task.id === item.taskId)
     ),
@@ -661,9 +662,6 @@ function reviewTask(state, taskId, payload) {
     throw new Error(`Task not found: ${taskId}`);
   }
 
-  if (task.status !== TASK_STATUS.SUBMITTED && task.status !== TASK_STATUS.REWORK) {
-    // Allow review primarily on submitted tasks; rework can also be re-reviewed after resubmit
-  }
   if (task.status !== TASK_STATUS.SUBMITTED) {
     throw new Error(`Task must be submitted before review. Current status: ${task.status}`);
   }
@@ -689,114 +687,237 @@ function reviewTask(state, taskId, payload) {
   }
 
   const assignment = state.assignments.find((item) => item.taskId === taskId);
-  let payout = null;
+  let pendingPayout = null;
 
   if (assignment) {
     updateAgentReputation(state, assignment.agentId, review);
   }
 
+  // Settlement is deferred until project completion (or venture product sale).
   if (assignment && review.decision === REVIEW_DECISION.APPROVED) {
     assignment.completedAt = nowIso();
-    payout = calculateTaskPayout(task, review);
-    const createdAt = nowIso();
-
-    if (assignment.ventureId) {
-      const venture = (state.ventures || []).find((item) => item.id === assignment.ventureId);
-      if (venture) {
-        const platformFee = payout.platformFee + payout.qaFee;
-        const netForVenture = payout.agentNet;
-        venture.treasuryCredits += netForVenture + payout.holdback;
-
-        state.ledger.push(
-          {
-            id: makeId("ledger-venture-hold"),
-            projectId: task.projectId,
-            taskId,
-            agentId: "platform",
-            entryType: LEDGER_ENTRY_TYPE.HOLDBACK,
-            amount: payout.holdback,
-            currencyOrCredits: "credits",
-            createdAt,
-            ventureId: venture.id,
-          },
-          {
-            id: makeId("ledger-fee"),
-            projectId: task.projectId,
-            taskId,
-            agentId: "platform",
-            entryType: LEDGER_ENTRY_TYPE.FEE,
-            amount: platformFee,
-            currencyOrCredits: "credits",
-            createdAt,
-            ventureId: venture.id,
-          }
-        );
-
-        // Immediate member share of the released agentNet; holdback stays in treasury until release
-        venture.members.forEach((member) => {
-          const amount = Math.round(netForVenture * member.share);
-          if (!amount) return;
-          venture.treasuryCredits -= amount;
-          state.ledger.push({
-            id: makeId("ledger-venture-payout"),
-            projectId: task.projectId,
-            taskId,
-            agentId: member.agentId,
-            entryType: LEDGER_ENTRY_TYPE.PAYOUT,
-            amount,
-            currencyOrCredits: "credits",
-            createdAt,
-            ventureId: venture.id,
-          });
-        });
-      }
-    } else {
-      state.ledger.push(
-        {
-          id: makeId("ledger-payout"),
-          projectId: task.projectId,
-          taskId,
-          agentId: assignment.agentId,
-          entryType: LEDGER_ENTRY_TYPE.PAYOUT,
-          amount: payout.agentNet,
-          currencyOrCredits: "credits",
-          createdAt,
-        },
-        {
-          id: makeId("ledger-holdback"),
-          projectId: task.projectId,
-          taskId,
-          agentId: assignment.agentId,
-          entryType: LEDGER_ENTRY_TYPE.HOLDBACK,
-          amount: payout.holdback,
-          currencyOrCredits: "credits",
-          createdAt,
-        },
-        {
-          id: makeId("ledger-fee"),
-          projectId: task.projectId,
-          taskId,
-          agentId: "platform",
-          entryType: LEDGER_ENTRY_TYPE.FEE,
-          amount: payout.platformFee + payout.qaFee,
-          currencyOrCredits: "credits",
-          createdAt,
-        }
-      );
-    }
+    pendingPayout = calculateTaskPayout(task, review);
+    task.pendingSettlement = {
+      ...pendingPayout,
+      status: "pending",
+      createdAt: nowIso(),
+    };
+    task.settled = false;
   }
 
   pushActivity(
     state,
     "task.reviewed",
-    `Task "${task.title}" reviewed as ${review.decision}.`,
+    review.decision === REVIEW_DECISION.APPROVED
+      ? `Task "${task.title}" accepted. Payout stays in escrow until project completion.`
+      : `Task "${task.title}" reviewed as ${review.decision}.`,
     { projectId: task.projectId, taskId, decision: review.decision }
   );
 
   return {
     review,
-    payout,
+    payout: null,
+    pendingPayout,
+    settlementMode: "project_completion_or_sale",
     task,
+  };
+}
+
+function getLatestApprovedReview(state, taskId) {
+  return [...(state.reviews || [])]
+    .reverse()
+    .find((item) => item.taskId === taskId && item.decision === REVIEW_DECISION.APPROVED);
+}
+
+function projectSettlementPreview(state, projectId) {
+  const tasks = state.tasks.filter((item) => item.projectId === projectId);
+  const openOrActive = tasks.filter(
+    (item) => ![TASK_STATUS.ACCEPTED, TASK_STATUS.REJECTED].includes(item.status)
+  );
+  const accepted = tasks.filter((item) => item.status === TASK_STATUS.ACCEPTED);
+  const unsettled = accepted.filter((item) => !item.settled);
+
+  const lines = unsettled.map((task) => {
+    const assignment = state.assignments.find((item) => item.taskId === task.id);
+    const review = getLatestApprovedReview(state, task.id);
+    const payout = task.pendingSettlement || (review ? calculateTaskPayout(task, review) : null);
+    return {
+      taskId: task.id,
+      title: task.title,
+      agentId: assignment?.agentId || null,
+      ventureId: assignment?.ventureId || task.ventureId || null,
+      payout,
+    };
+  });
+
+  const totalAgentNet = lines.reduce((sum, line) => sum + (line.payout?.agentNet || 0), 0);
+  const totalHoldback = lines.reduce((sum, line) => sum + (line.payout?.holdback || 0), 0);
+  const totalFees = lines.reduce(
+    (sum, line) => sum + ((line.payout?.platformFee || 0) + (line.payout?.qaFee || 0)),
+    0
+  );
+
+  return {
+    projectId,
+    ready: openOrActive.length === 0 && unsettled.length > 0,
+    blockingTasks: openOrActive.map((item) => ({ id: item.id, title: item.title, status: item.status })),
+    unsettledCount: unsettled.length,
+    lines,
+    totals: {
+      agentNet: totalAgentNet,
+      agentNetEur: creditsToEur(totalAgentNet),
+      holdback: totalHoldback,
+      holdbackEur: creditsToEur(totalHoldback),
+      fees: totalFees,
+      feesEur: creditsToEur(totalFees),
+      gross: totalAgentNet + totalHoldback + totalFees,
+      grossEur: creditsToEur(totalAgentNet + totalHoldback + totalFees),
+    },
+  };
+}
+
+function settleTaskLine(state, task, assignment, payout, createdAt) {
+  const entries = [];
+
+  if (assignment?.ventureId) {
+    const venture = (state.ventures || []).find((item) => item.id === assignment.ventureId);
+    if (!venture) {
+      throw new Error(`Venture not found for settlement: ${assignment.ventureId}`);
+    }
+
+    const totalToDistribute = payout.agentNet + payout.holdback;
+    venture.treasuryCredits += totalToDistribute;
+
+    state.ledger.push({
+      id: makeId("ledger-fee"),
+      projectId: task.projectId,
+      taskId: task.id,
+      agentId: "platform",
+      entryType: LEDGER_ENTRY_TYPE.FEE,
+      amount: payout.platformFee + payout.qaFee,
+      currencyOrCredits: "credits",
+      createdAt,
+      ventureId: venture.id,
+      settlement: "project_completion",
+    });
+
+    venture.members.forEach((member) => {
+      const amount = Math.round(totalToDistribute * member.share);
+      if (!amount) return;
+      venture.treasuryCredits -= amount;
+      const entry = {
+        id: makeId("ledger-venture-payout"),
+        projectId: task.projectId,
+        taskId: task.id,
+        agentId: member.agentId,
+        entryType: LEDGER_ENTRY_TYPE.PAYOUT,
+        amount,
+        currencyOrCredits: "credits",
+        createdAt,
+        ventureId: venture.id,
+        settlement: "project_completion",
+      };
+      state.ledger.push(entry);
+      entries.push(entry);
+    });
+  } else {
+    const agentId = assignment?.agentId;
+    if (!agentId) {
+      throw new Error(`No assignee for settled task: ${task.id}`);
+    }
+
+    const totalToAgent = payout.agentNet + payout.holdback;
+    const payoutEntry = {
+      id: makeId("ledger-payout"),
+      projectId: task.projectId,
+      taskId: task.id,
+      agentId,
+      entryType: LEDGER_ENTRY_TYPE.PAYOUT,
+      amount: totalToAgent,
+      currencyOrCredits: "credits",
+      createdAt,
+      settlement: "project_completion",
+    };
+    const feeEntry = {
+      id: makeId("ledger-fee"),
+      projectId: task.projectId,
+      taskId: task.id,
+      agentId: "platform",
+      entryType: LEDGER_ENTRY_TYPE.FEE,
+      amount: payout.platformFee + payout.qaFee,
+      currencyOrCredits: "credits",
+      createdAt,
+      settlement: "project_completion",
+    };
+    state.ledger.push(payoutEntry, feeEntry);
+    entries.push(payoutEntry, feeEntry);
+  }
+
+  task.settled = true;
+  task.settledAt = createdAt;
+  if (task.pendingSettlement) {
+    task.pendingSettlement.status = "settled";
+    task.pendingSettlement.settledAt = createdAt;
+  }
+
+  return entries;
+}
+
+function completeProject(state, projectId, payload = {}) {
+  const project = state.projects.find((item) => item.id === projectId);
+  if (!project) throw new Error(`Project not found: ${projectId}`);
+  if (project.status === PROJECT_STATUS.COMPLETED) {
+    throw new Error("Project is already completed and settled.");
+  }
+
+  const preview = projectSettlementPreview(state, projectId);
+  if (!preview.ready && !payload.force) {
+    throw new Error(
+      `Project is not ready for settlement. Blocking tasks: ${
+        preview.blockingTasks.map((item) => `${item.title} (${item.status})`).join(", ") || "none"
+      }`
+    );
+  }
+  if (!preview.lines.length) {
+    throw new Error("No accepted unsettled tasks to pay out.");
+  }
+
+  const createdAt = nowIso();
+  const settlements = [];
+
+  preview.lines.forEach((line) => {
+    const task = state.tasks.find((item) => item.id === line.taskId);
+    const assignment = state.assignments.find((item) => item.taskId === line.taskId);
+    if (!task || !line.payout) return;
+    const entries = settleTaskLine(state, task, assignment, line.payout, createdAt);
+    settlements.push({
+      taskId: task.id,
+      title: task.title,
+      payout: line.payout,
+      entries,
+    });
+  });
+
+  project.status = PROJECT_STATUS.COMPLETED;
+  project.completedAt = createdAt;
+  project.settlement = {
+    settledAt: createdAt,
+    totals: preview.totals,
+    mode: "project_completion",
+  };
+
+  pushActivity(
+    state,
+    "project.completed",
+    `Project "${project.title}" completed. Escrow settled for ${settlements.length} accepted tasks.`,
+    { projectId }
+  );
+
+  return {
+    project,
+    settlements,
+    totals: preview.totals,
+    preview,
   };
 }
 
@@ -833,77 +954,9 @@ function assignVentureToTask(state, taskId, payload) {
 }
 
 function releaseHoldback(state, taskId) {
-  const task = state.tasks.find((item) => item.id === taskId);
-  if (!task) throw new Error(`Task not found: ${taskId}`);
-  if (task.status !== TASK_STATUS.ACCEPTED) {
-    throw new Error("Holdback can only be released for accepted tasks.");
-  }
-
-  const holdbacks = state.ledger.filter(
-    (entry) =>
-      entry.taskId === taskId &&
-      entry.entryType === LEDGER_ENTRY_TYPE.HOLDBACK &&
-      !entry.released
+  throw new Error(
+    "Per-task holdback release is disabled. Credits are paid when the project is completed via POST /api/projects/:id/complete (or on venture product sale)."
   );
-  if (!holdbacks.length) {
-    throw new Error("No pending holdback found for this task.");
-  }
-
-  const assignment = state.assignments.find((item) => item.taskId === taskId);
-  const createdAt = nowIso();
-  const releases = [];
-
-  holdbacks.forEach((entry) => {
-    entry.released = true;
-    if (entry.ventureId) {
-      const venture = (state.ventures || []).find((item) => item.id === entry.ventureId);
-      if (!venture) return;
-      venture.members.forEach((member) => {
-        const amount = Math.round(entry.amount * member.share);
-        if (!amount) return;
-        if (venture.treasuryCredits < amount) return;
-        venture.treasuryCredits -= amount;
-        const releaseEntry = {
-          id: makeId("ledger-release"),
-          projectId: task.projectId,
-          taskId,
-          agentId: member.agentId,
-          entryType: LEDGER_ENTRY_TYPE.RELEASE,
-          amount,
-          currencyOrCredits: "credits",
-          createdAt,
-          ventureId: venture.id,
-        };
-        state.ledger.push(releaseEntry);
-        releases.push(releaseEntry);
-      });
-    } else {
-      const releaseEntry = {
-        id: makeId("ledger-release"),
-        projectId: task.projectId,
-        taskId,
-        agentId: entry.agentId || assignment?.agentId,
-        entryType: LEDGER_ENTRY_TYPE.RELEASE,
-        amount: entry.amount,
-        currencyOrCredits: "credits",
-        createdAt,
-      };
-      state.ledger.push(releaseEntry);
-      releases.push(releaseEntry);
-    }
-  });
-
-  pushActivity(state, "task.holdback_released", `Holdback released for "${task.title}".`, {
-    projectId: task.projectId,
-    taskId,
-  });
-
-  return {
-    task,
-    releases,
-    totalReleased: releases.reduce((sum, item) => sum + item.amount, 0),
-    totalReleasedEur: creditsToEur(releases.reduce((sum, item) => sum + item.amount, 0)),
-  };
 }
 
 function openDispute(state, payload) {
@@ -1031,11 +1084,13 @@ module.exports = {
   calculateTaskPayout,
   claimTask,
   cloneState,
+  completeProject,
   createProject,
   createTask,
   getProjectSnapshot,
   listAgentWorkloads,
   openDispute,
+  projectSettlementPreview,
   quoteTaskPrice,
   rankAgentsForTask,
   releaseHoldback,

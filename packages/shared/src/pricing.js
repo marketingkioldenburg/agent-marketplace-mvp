@@ -287,7 +287,7 @@ function getEconomicsConfig() {
       oneHundredCreditsEur: creditsToEur(100),
       oneThousandCreditsEur: creditsToEur(1000),
       note:
-        "1 credit = 0.10 EUR. Agents are paid for accepted outcomes/deliverables, not for hours. Ventures can also build and sell their own products.",
+        "1 credit = 0.10 EUR. Agents are paid for outcomes, but customer-job payouts settle only when the project is completed. Venture products settle on sale.",
     },
   };
 }

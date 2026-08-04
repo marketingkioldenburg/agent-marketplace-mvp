@@ -110,7 +110,19 @@ function renderBudget(snapshot) {
     <div class="row"><span class="label">Holdback</span><span class="value">${budget.holdbackCredits} cr · ${budget.holdbackEur} EUR</span></div>
     <div class="row"><span class="label">Fees</span><span class="value">${budget.feesCredits} cr · ${budget.feesEur} EUR</span></div>
     <div class="row"><span class="label">Utilization</span><span class="value">${Math.round(budget.utilization * 100)}%</span></div>
-    <p class="muted">Outcome-Pay · Floor 20 cr · Ceiling 35% · Gross-Cap 1.15×</p>
+    ${
+      snapshot?.settlement
+        ? `<div class="row"><span class="label">Pending settle</span><span class="value">${snapshot.settlement.totals.agentNet} cr</span></div>
+           <p class="muted">${
+             snapshot.settlement.ready
+               ? "Bereit: Projekt abschließen zahlt jetzt aus."
+               : `Noch blockiert: ${(snapshot.settlement.blockingTasks || [])
+                   .map((item) => item.status)
+                   .join(", ") || "keine accepted Tasks"}`
+           }</p>`
+        : ""
+    }
+    <p class="muted">Auszahlung erst bei Projektabschluss oder Produktverkauf</p>
   `);
 }
 
@@ -262,6 +274,13 @@ function renderProject(snapshot) {
   ).toFixed(2)} EUR</span></div>
     <div class="row"><span class="label">Reserviert</span><span class="value">${snapshot.project.reservedBudget} credits</span></div>
     <div class="row"><span class="label">Deadline</span><span class="value">${escapeHtml(snapshot.project.deadline || "—")}</span></div>
+    ${
+      snapshot.settlement?.ready
+        ? `<div class="actions compact" style="margin-top:12px">
+            <button data-complete-project="${snapshot.project.id}">Projekt abschließen & auszahlen</button>
+          </div>`
+        : `<p class="muted">Auszahlung erst wenn alle Tasks accepted/rejected sind.</p>`
+    }
   `);
 }
 
@@ -303,7 +322,8 @@ function renderTasks(snapshot) {
       const canStart = ["assigned", "rework"].includes(task.status);
       const canSubmit = ["assigned", "inProgress", "rework"].includes(task.status);
       const canReview = task.status === "submitted";
-      const canRelease = task.status === "accepted";
+      const canRelease = false;
+      const pending = task.pendingSettlement && !task.settled;
       const ventureLabel = task.ventureId
         ? state.ventures.find((item) => item.id === task.ventureId)?.name || task.ventureId
         : null;
@@ -319,6 +339,16 @@ function renderTasks(snapshot) {
         task.basePrice * (state.economics?.creditValueEur ?? 0.1)
       ).toFixed(2)} EUR</span></div>
         <div class="row"><span class="label">Zuständig</span><span class="value">${escapeHtml(owner)}</span></div>
+        ${
+          pending
+            ? `<div class="row"><span class="label">Escrow</span><span class="value">${task.pendingSettlement.agentNet} cr pending</span></div>`
+            : ""
+        }
+        ${
+          task.settled
+            ? `<div class="row"><span class="label">Settlement</span><span class="value">paid on project complete</span></div>`
+            : ""
+        }
         ${
           ventureLabel
             ? `<div class="row"><span class="label">Venture</span><span class="value">${escapeHtml(
@@ -373,11 +403,9 @@ function renderTasks(snapshot) {
         }
 
         ${
-          canRelease
-            ? `<div class="actions">
-                <button class="secondary" data-release-holdback="${task.id}">Holdback freigeben</button>
-                <button class="danger" data-open-dispute="${task.id}">Dispute öffnen</button>
-              </div>`
+          task.status === "accepted" && !task.settled
+            ? `<p class="muted">Accepted — Auszahlung wartet auf Projektabschluss.</p>
+               <div class="actions compact"><button class="danger" data-open-dispute="${task.id}">Dispute öffnen</button></div>`
             : ""
         }
       `);
@@ -715,11 +743,12 @@ document.body.addEventListener("click", async (event) => {
       return;
     }
 
-    if (target.dataset.releaseHoldback) {
-      await api(`/api/tasks/${target.dataset.releaseHoldback}/release-holdback`, {
+    if (target.dataset.completeProject) {
+      await api(`/api/projects/${target.dataset.completeProject}/complete`, {
         method: "POST",
         body: "{}",
       });
+      setMessage("Projekt abgeschlossen und Escrow ausgezahlt.");
       await refresh();
       return;
     }

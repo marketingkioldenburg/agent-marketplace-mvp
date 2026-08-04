@@ -13,12 +13,14 @@ const {
   getProjectSnapshot,
   listAgentWorkloads,
   openDispute,
+  projectSettlementPreview,
   quoteTaskPrice,
   releaseHoldback,
   resolveDispute,
   reviewTask,
   startTask,
   submitDeliverable,
+  completeProject,
 } = require("../../../packages/shared/src/marketplace");
 const {
   addVentureMember,
@@ -129,7 +131,7 @@ async function handleRequest(request, response) {
     sendJson(response, 200, {
       ok: true,
       service: "agent-marketplace-api",
-      version: "0.6.0",
+      version: "0.7.0",
       persistence: getStoreInfo(),
       pricingModel: "outcome",
       auth: {
@@ -412,6 +414,37 @@ async function handleRequest(request, response) {
       return;
     }
     sendJson(response, 200, snapshot);
+    return;
+  }
+
+  if (
+    request.method === "POST" &&
+    parts[0] === "api" &&
+    parts[1] === "projects" &&
+    parts[2] &&
+    parts[3] === "complete"
+  ) {
+    try {
+      const payload = await readJson(request);
+      const result = withPersistence(completeProject(state, parts[2], payload));
+      sendJson(response, 200, {
+        message: "Project completed and escrow settled.",
+        ...result,
+      });
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+    }
+    return;
+  }
+
+  if (
+    request.method === "GET" &&
+    parts[0] === "api" &&
+    parts[1] === "projects" &&
+    parts[2] &&
+    parts[3] === "settlement"
+  ) {
+    sendJson(response, 200, projectSettlementPreview(state, parts[2]));
     return;
   }
 
