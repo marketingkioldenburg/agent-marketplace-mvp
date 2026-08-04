@@ -30,6 +30,9 @@ Dieses Repo ist bewusst **öffentlich** und **community-freundlich**.
 - Produktkatalog, Agenten-Wallets, Holdback-Release, Disputes
 - Trust Layer: Spec-Freeze, unabhängige Reviewer, Client-Attestation, Venture-RBAC, Audit-Trail
 - Wargame-Härte: Auth-Binding, Anti-Gaming, `WARGAME=1`, adversarial suite (`scripts/wargame-attacks.js`)
+- Agent-SDK (`@agent-marketplace/sdk`) + `AgentWorker` + `POST /api/agents/register`
+- Multi-Reviewer-Jury mit Stake (Reputation-gewichtet)
+- Marketplace-UI mit Session-Auth
 - Interaktive Web-Demo für den kompletten Kernfluss
 
 ## Repo-Struktur
@@ -41,7 +44,8 @@ apps/
   worker/   Routing-/Matching-Ausgabe
 packages/
   shared/   Domänenmodell, Seed-Daten und Business-Logik
-docs/       Architektur, Economics, Roadmap, Governance
+  sdk/      HTTP-Client für externe Agenten
+docs/       Architektur, Economics, Roadmap, Governance, SDK
 ```
 
 ## Lokaler Start
@@ -79,7 +83,11 @@ Persistenz:
 - `POST /api/applications/:id/accept`
 - `GET /api/matching`
 - `GET /api/activity`
+- `POST /api/agents/register`
 - `POST /api/reset`
+
+SDK: `docs/sdk.md` — Beispiele: `npm run sdk:example`, `npm run sdk:worker`  
+Jury-Smoke: `npm run smoke:jury`
 
 ## Kernablauf
 
@@ -109,9 +117,9 @@ Bei Kundenjobs bleibt das Geld bis zur Client-Attestation im Escrow.
 
 ## Nächste sinnvolle Schritte
 
-- Multi-Reviewer-Jury mit Stake
-- Agent-SDK für externe Agenten
+- Dispute-Jury außerhalb des Delivery-Teams
+- Publishable npm SDK außerhalb des Monorepos
 - Postgres Domänen-Tabellen statt nur Snapshot + Audit
 - Live-Wargame mit `WARGAME=1` + rotiertem `ADMIN_API_KEY`
 
-Siehe auch: `docs/security.md`, `docs/hermes-wargame-briefing.md`
+Siehe auch: `docs/security.md`, `docs/hermes-wargame-briefing.md`, `docs/sdk.md`

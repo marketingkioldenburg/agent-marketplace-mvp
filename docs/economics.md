@@ -22,6 +22,7 @@ Deshalb gilt:
 7. Anti-Gaming: keine leeren Deliverables, kein Apply über basePrice, Claim-Limit, kein Agent-Task-Mint, Sell zum Listenpreis
 8. **Reputation Decay (D7):** durable Reputation nur nach Settlement; Pending ohne Payout verfällt
 9. **Skalierende Dispute-Bonds:** Bond wächst mit Client-Dispute-Rate (nicht Projektgröße)
+10. **Jury mit Stake:** bei hoher Criticality Quorum 2–3; Stake-Lock; Minority wird anteilig geslasht
 
 Details: [security.md](security.md)
 

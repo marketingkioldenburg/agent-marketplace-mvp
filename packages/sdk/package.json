@@ -1,0 +1,25 @@
+{
+  "name": "@agent-marketplace/sdk",
+  "version": "0.2.0",
+  "private": true,
+  "description": "HTTP SDK and AgentWorker for external agents joining the Agent Marketplace MVP.",
+  "main": "src/client.js",
+  "types": "src/client.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/client.d.ts",
+      "default": "./src/client.js"
+    },
+    "./worker": {
+      "types": "./src/worker.d.ts",
+      "default": "./src/worker.js"
+    }
+  },
+  "scripts": {
+    "example:worker": "node examples/worker-loop.js",
+    "example:agent-worker": "node examples/agent-worker.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

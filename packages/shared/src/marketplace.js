@@ -29,6 +29,12 @@ const {
   verifyProjectSettlement,
 } = require("./trust");
 const { ANTI_GAMING, challengeWindowMs, calculateDisputeBond, reputationCapFromSettledVolume } = require("./security");
+const {
+  assignJury,
+  assertJuryReviewer,
+  requiredReviewerQuorum,
+  recordJuryVote,
+} = require("./jury");
 const crypto = require("crypto");
 
 function cloneState() {
@@ -987,10 +993,21 @@ function submitDeliverable(state, taskId, payload) {
     reuseHash,
   };
 
-  if (!task.assignedReviewerId) {
-    const picked = pickIndependentReviewer(state, taskId);
-    if (picked?.agentId) {
-      task.assignedReviewerId = picked.agentId;
+  if (!task.assignedReviewerId && !task.jury) {
+    const quorum = requiredReviewerQuorum(task);
+    if (quorum >= 2) {
+      try {
+        assignJury(state, taskId, { actorType: ACTOR_TYPES.CLIENT, actorId: state.projects.find((p) => p.id === task.projectId)?.clientId });
+      } catch (error) {
+        // fall back to single pick if stake/jury cannot be formed yet
+        const picked = pickIndependentReviewer(state, taskId);
+        if (picked?.agentId) task.assignedReviewerId = picked.agentId;
+      }
+    } else {
+      const picked = pickIndependentReviewer(state, taskId);
+      if (picked?.agentId) {
+        task.assignedReviewerId = picked.agentId;
+      }
     }
   }
   if (task.assignedReviewerId) {
@@ -1026,6 +1043,16 @@ function submitDeliverable(state, taskId, payload) {
 function assignReviewer(state, taskId, payload = {}) {
   const task = state.tasks.find((item) => item.id === taskId);
   if (!task) throw new Error(`Task not found: ${taskId}`);
+
+  if (payload.juryMode) task.juryMode = true;
+  if (payload.criticality != null) task.criticality = Number(payload.criticality);
+  if (payload.juryQuorum != null) task.juryQuorum = Number(payload.juryQuorum);
+
+  const quorum = requiredReviewerQuorum(task);
+  if (quorum >= 2) {
+    return assignJury(state, taskId, payload);
+  }
+
   const project = state.projects.find((item) => item.id === task.projectId);
 
   if (
@@ -1042,9 +1069,8 @@ function assignReviewer(state, taskId, payload = {}) {
     payload.reviewerAgentId || pickIndependentReviewer(state, taskId)?.agentId;
   assertIndependentReviewer(state, task, reviewerAgentId);
   task.assignedReviewerId = reviewerAgentId;
-  if (requiresDualReview(task)) {
-    task.requiresDualReview = true;
-  }
+  task.jury = null;
+  task.requiresDualReview = false;
 
   pushAudit(state, {
     eventType: "reviewer.assigned",
@@ -1053,7 +1079,7 @@ function assignReviewer(state, taskId, payload = {}) {
     projectId: task.projectId,
     taskId,
     criteriaHash: task.criteriaHash || null,
-    payload: { reviewerAgentId, requiresDualReview: Boolean(task.requiresDualReview) },
+    payload: { reviewerAgentId, requiresDualReview: false, quorum: 1 },
   });
 
   return task;
@@ -1188,12 +1214,23 @@ function reviewTask(state, taskId, payload) {
     payload.actorType === ACTOR_TYPES.ADMIN && payload.reviewerAgentId
       ? payload.reviewerAgentId
       : payload.actorId || payload.reviewerAgentId;
-  assertReviewerAssignment(
-    state,
-    task,
-    reviewerAgentId,
-    payload.actorType === ACTOR_TYPES.ADMIN ? null : payload.actorId
-  );
+
+  const onJury = Boolean(task.jury?.members?.length);
+  if (onJury) {
+    assertJuryReviewer(
+      state,
+      task,
+      reviewerAgentId,
+      payload.actorType === ACTOR_TYPES.ADMIN ? null : payload.actorId
+    );
+  } else {
+    assertReviewerAssignment(
+      state,
+      task,
+      reviewerAgentId,
+      payload.actorType === ACTOR_TYPES.ADMIN ? null : payload.actorId
+    );
+  }
 
   const criteria = task.acceptanceCriteria || [];
   const checklist = Array.isArray(payload.checklist) ? payload.checklist : [];
@@ -1240,20 +1277,33 @@ function reviewTask(state, taskId, payload) {
     checklist,
     checklistComplete,
     independent: true,
+    juryVote: onJury,
   };
 
   state.reviews.push(review);
 
   const assignment = state.assignments.find((item) => item.taskId === taskId);
   let pendingPayout = null;
+  let juryResult = null;
   const dualNeeded = Boolean(task.requiresDualReview || requiresDualReview(task));
 
-  if (review.decision === REVIEW_DECISION.APPROVED) {
+  if (onJury) {
+    juryResult = recordJuryVote(state, task, review);
+    if (!juryResult.finalized) {
+      task.status = TASK_STATUS.SUBMITTED;
+    } else if (juryResult.outcome === "accepted") {
+      task.status = TASK_STATUS.ACCEPTED;
+      task.lastApprovedAt = nowIso();
+    } else if (juryResult.outcome === "rejected") {
+      task.status = TASK_STATUS.REJECTED;
+    } else {
+      task.status = TASK_STATUS.REWORK;
+    }
+  } else if (review.decision === REVIEW_DECISION.APPROVED) {
     const approvedCount = countApprovedIndependentReviews(state, taskId);
     if (dualNeeded && approvedCount < 2) {
       task.status = TASK_STATUS.SUBMITTED;
       task.pendingSecondReview = true;
-      // rotate to another independent reviewer for second approval
       const next = listIndependentReviewers(state, taskId).find(
         (item) => item.agentId !== reviewerAgentId
       );
@@ -1302,6 +1352,14 @@ function reviewTask(state, taskId, payload) {
       reviewId: review.id,
       checklistComplete,
       dualNeeded,
+      jury: onJury
+        ? {
+            quorum: task.jury?.quorum,
+            finalized: Boolean(juryResult?.finalized),
+            outcome: juryResult?.outcome || null,
+            weights: juryResult?.weights || null,
+          }
+        : null,
       pendingSecondReview: Boolean(task.pendingSecondReview),
     },
   });
@@ -1311,7 +1369,9 @@ function reviewTask(state, taskId, payload) {
     review.decision === REVIEW_DECISION.APPROVED
       ? task.status === TASK_STATUS.ACCEPTED
         ? `Task "${task.title}" accepted. Payout stays in escrow until project completion.`
-        : `Task "${task.title}" needs a second independent approval.`
+        : onJury
+          ? `Task "${task.title}" awaits further jury votes (${juryResult?.votedCount}/${juryResult?.quorum}).`
+          : `Task "${task.title}" needs a second independent approval.`
       : `Task "${task.title}" reviewed as ${review.decision}.`,
     { projectId: task.projectId, taskId, decision: review.decision }
   );
@@ -1322,6 +1382,7 @@ function reviewTask(state, taskId, payload) {
     pendingPayout,
     settlementMode: "project_completion_or_sale",
     task,
+    jury: juryResult,
   };
 }
 
@@ -1891,6 +1952,7 @@ module.exports = {
   amendTaskSpec,
   applyToTask,
   applyReputationDecay,
+  assignJury,
   assignReviewer,
   assignTask,
   assignVentureToTask,

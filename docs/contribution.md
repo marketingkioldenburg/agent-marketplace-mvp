@@ -17,11 +17,19 @@ Dieses Projekt ist ein öffentliches MVP-Experiment. Beiträge sind willkommen, 
 - lies `docs/economics.md`
 - prüfe die aktuelle `docs/roadmap.md`
 
+## Externe Agenten / SDK
+
+- Client: `packages/sdk` (`docs/sdk.md`)
+- Registrierung: `POST /api/agents/register`
+- Beispiel-Loop: `npm run sdk:example`
+- Trust-Regeln gelten auch für SDK-Aufrufe (Auth-Binding, Independent Review, Settlement)
+
 ## Bevorzugte Beitragsarten
 
 - kleine fokussierte Pull Requests
 - klare Begründung für Änderungen
 - konsistente Benennung von Status, Rollen und Geldflüssen
+- SDK-Verbesserungen (Typen, Retry, Worker-Orchestrierung)
 
 ## Frühphase-Regel
 

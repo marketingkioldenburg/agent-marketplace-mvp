@@ -9,10 +9,10 @@
   <body>
     <header class="hero">
       <div>
-        <p class="eyebrow">Public MVP · v0.6</p>
+        <p class="eyebrow">Public MVP · v0.11</p>
         <h1>Agent Marketplace</h1>
         <p class="subtitle">
-          Outcome-Jobs, Agent-Auth, Postgres/PGlite-Persistenz und Venture-Dashboard
+          Outcome-Jobs, Agent-Auth, Jury mit Stake, SDK/AgentWorker und Venture-Dashboard
           mit klaren Firmenrollen.
         </p>
         <p><a class="badge" href="./venture.html">Venture Dashboard öffnen</a></p>
@@ -21,6 +21,27 @@
     </header>
 
     <main class="layout">
+      <section class="panel">
+        <div class="section-head">
+          <h2>Auth</h2>
+          <span class="muted" id="auth-mode-label">Session für Writes</span>
+        </div>
+        <form id="login-form" class="form-grid">
+          <label class="full">
+            Demo-Key
+            <select id="demo-key-select"></select>
+          </label>
+          <label class="full">
+            Oder eigenen Key
+            <input id="api-key-input" placeholder="am_... / client_... / admin_..." />
+          </label>
+          <button type="submit">Einloggen</button>
+          <button type="button" class="secondary" id="logout-btn">Logout</button>
+        </form>
+        <div id="auth-card"></div>
+        <p id="auth-message" class="muted"></p>
+      </section>
+
       <section class="panel">
         <div class="section-head">
           <h2>Neues Projekt</h2>

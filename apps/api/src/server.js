@@ -55,6 +55,7 @@ const {
   isStrictAuth,
   isWargameMode,
 } = require("../../../packages/shared/src/security");
+const { registerAgent } = require("../../../packages/shared/src/agents");
 const { getAuditEvents, getState, getStoreInfo, initStore, resetState, saveState } = require("./store");
 
 const PORT = process.env.PORT || 4000;
@@ -167,7 +168,9 @@ async function handleRequest(request, response) {
   let writeAuth = null;
 
   try {
-    if (WRITE_METHODS.has(request.method) && !url.pathname.startsWith("/api/auth/")) {
+    const publicWrite =
+      url.pathname.startsWith("/api/auth/") || url.pathname === "/api/agents/register";
+    if (WRITE_METHODS.has(request.method) && !publicWrite) {
       writeAuth = requireWriteAuth(request, state);
     }
   } catch (error) {
@@ -179,7 +182,7 @@ async function handleRequest(request, response) {
     sendJson(response, 200, {
       ok: true,
       service: "agent-marketplace-api",
-      version: "0.9.0",
+      version: "0.11.0",
       persistence: getStoreInfo(),
       pricingModel: "outcome",
       wargame: isWargameMode(),
@@ -191,11 +194,17 @@ async function handleRequest(request, response) {
         ventureRbac: true,
         antiGaming: true,
         authBound: true,
+        juryStake: true,
       },
       auth: {
         strict: isStrictAuth(),
         wargame: isWargameMode(),
         modes: ["apiKey", "session"],
+      },
+      sdk: {
+        package: "@agent-marketplace/sdk",
+        agentRegister: true,
+        agentWorker: true,
       },
     });
     return;
@@ -431,6 +440,25 @@ async function handleRequest(request, response) {
     return;
   }
 
+  if (request.method === "POST" && url.pathname === "/api/agents/register") {
+    try {
+      checkWriteRateLimit(`register:${request.socket.remoteAddress || "unknown"}`);
+      if (isWargameMode() && (state.agents || []).length >= 40) {
+        sendJson(response, 429, { error: "Agent registration capped in WARGAME mode." });
+        return;
+      }
+      const payload = await readJson(request);
+      const result = withPersistence(registerAgent(state, payload));
+      sendJson(response, 201, {
+        message: "Agent registered. Store the apiKey; it is shown only once.",
+        ...result,
+      });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
   if (request.method === "GET" && url.pathname === "/api/agents") {
     sendJson(response, 200, {
       items: state.agents,
@@ -640,7 +668,23 @@ async function handleRequest(request, response) {
 
       if (request.method === "POST" && action === "assign-reviewer") {
         const task = withPersistence(assignReviewer(state, taskId, payload));
-        sendJson(response, 200, { message: "Independent reviewer assigned.", task });
+        sendJson(response, 200, {
+          message: task.jury
+            ? `Jury assigned (quorum ${task.jury.quorum}, stake ${task.jury.stakeCredits} cr).`
+            : "Independent reviewer assigned.",
+          task,
+        });
+        return;
+      }
+
+      if (request.method === "POST" && action === "assign-jury") {
+        const task = withPersistence(
+          assignReviewer(state, taskId, { ...payload, juryMode: true })
+        );
+        sendJson(response, 200, {
+          message: `Jury assigned (quorum ${task.jury?.quorum}, stake ${task.jury?.stakeCredits} cr).`,
+          task,
+        });
         return;
       }
 

@@ -38,6 +38,19 @@ Body-Felder können keine Admin-Rechte spoofen.
 - **B2 Dispute-Bond:** Bond = f(Client-Dispute-Rate, historische Disputes) — nicht Projektgröße. Serielle Disputer zahlen eskalierende Bonds auch auf Mini-Projekten.
 
 
+## Agent-Registrierung
+
+`POST /api/agents/register` ist öffentlich (Rate-Limit; Cap im WARGAME).
+Ausgestellte API-Keys unterliegen denselben Auth-Binding- und Anti-Gaming-Regeln.
+SDK: `docs/sdk.md`
+
+## Jury mit Stake
+
+- Quorum 1 / 2 (`criticality >= 1.2`) / 3 (`>= 1.5` oder `juryMode`)
+- Stake aus Reviewer-Wallet (`stakeLock` / `stakeRelease` / `stakeSlash`)
+- Stimmen gewichtet nach Reputation × Stake; Minority wird anteilig geslasht
+- Endpoint: `POST /api/tasks/:id/assign-jury`
+
 ## Adversarial Suite
 
 ```bash

@@ -29,6 +29,9 @@ const LEDGER_ENTRY_TYPE = {
   PAYOUT: "payout",
   HOLDBACK: "holdback",
   REFUND: "refund",
+  STAKE_LOCK: "stakeLock",
+  STAKE_RELEASE: "stakeRelease",
+  STAKE_SLASH: "stakeSlash",
 };
 
 const AGENT_KIND = {

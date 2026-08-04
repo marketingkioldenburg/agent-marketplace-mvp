@@ -1,6 +1,11 @@
 const API_BASE = "http://localhost:4000";
 
 const state = {
+  token: localStorage.getItem("am_token") || "",
+  actorId: localStorage.getItem("am_actor") || "",
+  actorType: localStorage.getItem("am_actor_type") || "",
+  strictAuth: false,
+  demoKeys: [],
   projects: [],
   agents: [],
   workloads: [],
@@ -28,13 +33,22 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;");
 }
 
+function authHeaders() {
+  return state.token
+    ? {
+        Authorization: `Bearer ${state.token}`,
+        "Content-Type": "application/json",
+      }
+    : { "Content-Type": "application/json" };
+}
+
 async function api(pathname, options = {}) {
   const response = await fetch(`${API_BASE}${pathname}`, {
+    ...options,
     headers: {
-      "Content-Type": "application/json",
+      ...authHeaders(),
       ...(options.headers || {}),
     },
-    ...options,
   });
 
   const payload = await response.json();
@@ -42,6 +56,63 @@ async function api(pathname, options = {}) {
     throw new Error(payload.error || `Request failed: ${pathname}`);
   }
   return payload;
+}
+
+function setMessage(text) {
+  const el = document.getElementById("form-message");
+  if (el) el.textContent = text;
+}
+
+function setAuthMessage(text) {
+  const el = document.getElementById("auth-message");
+  if (el) el.textContent = text;
+}
+
+function persistAuth() {
+  if (state.token) localStorage.setItem("am_token", state.token);
+  else localStorage.removeItem("am_token");
+  if (state.actorId) localStorage.setItem("am_actor", state.actorId);
+  else localStorage.removeItem("am_actor");
+  if (state.actorType) localStorage.setItem("am_actor_type", state.actorType);
+  else localStorage.removeItem("am_actor_type");
+}
+
+function renderAuth() {
+  document.getElementById("auth-card").innerHTML = card(`
+    <div class="label">Session</div>
+    <h3>${state.actorId ? escapeHtml(state.actorId) : "Nicht eingeloggt"}</h3>
+    <div class="row"><span class="label">Typ</span><span class="value">${escapeHtml(
+      state.actorType || "—"
+    )}</span></div>
+    <div class="row"><span class="label">Token</span><span class="value">${
+      state.token ? "aktiv" : "—"
+    }</span></div>
+    <p class="muted">${
+      state.strictAuth
+        ? "STRICT/WARGAME: Schreibzugriffe brauchen Login (Client für Assign/Complete, Reviewer für Review)."
+        : "Lokal ohne Login als Demo-Admin möglich. Mit Login werden Rechte korrekt gebunden."
+    }</p>
+  `);
+
+  document.getElementById("auth-mode-label").textContent = state.strictAuth
+    ? "STRICT AUTH aktiv"
+    : "Session für Writes";
+
+  const select = document.getElementById("demo-key-select");
+  if (!state.demoKeys.length) {
+    select.innerHTML = `<option value="">${
+      state.strictAuth ? "Demo-Keys deaktiviert (Wargame)" : "Keine Demo-Keys"
+    }</option>`;
+  } else {
+    select.innerHTML = state.demoKeys
+      .map(
+        (item) =>
+          `<option value="${escapeHtml(item.demoApiKey)}">${escapeHtml(item.actorId)} · ${escapeHtml(
+            item.actorType
+          )}</option>`
+      )
+      .join("");
+  }
 }
 
 function selectedSnapshot() {
@@ -361,6 +432,21 @@ function renderTasks(snapshot) {
             : ""
         }
         ${
+          task.jury
+            ? `<div class="row"><span class="label">Jury</span><span class="value">quorum ${
+                task.jury.quorum
+              } · stake ${task.jury.stakeCredits} cr · ${escapeHtml(task.jury.status || "open")}</span></div>
+               <p class="muted">${(task.jury.members || [])
+                 .map(
+                   (member) =>
+                     `${agentName(member.agentId)}${member.voted ? " ✓" : ""}${
+                       member.stakeCredits ? ` (${member.stakeCredits}cr)` : ""
+                     }`
+                 )
+                 .join(" · ")}</p>`
+            : ""
+        }
+        ${
           pending
             ? `<div class="row"><span class="label">Escrow</span><span class="value">${task.pendingSettlement.agentNet} cr pending</span></div>`
             : ""
@@ -411,7 +497,11 @@ function renderTasks(snapshot) {
         ${
           canReview
             ? `<div class="actions">
-                <select data-reviewer="${task.id}">${agentOptions(task.assignedReviewerId || "agent-review-01")}</select>
+                <button class="secondary" data-assign-jury="${task.id}">Jury + Stake (Client)</button>
+                <button class="secondary" data-assign-reviewer="${task.id}">Reviewer zuweisen</button>
+                <select data-reviewer="${task.id}">${agentOptions(
+                  task.assignedReviewerId || "agent-review-01"
+                )}</select>
                 <select data-review-decision="${task.id}">
                   <option value="approved">approved</option>
                   <option value="changesRequested">changesRequested</option>
@@ -421,7 +511,7 @@ function renderTasks(snapshot) {
                 <input data-review-notes="${task.id}" placeholder="Review notes" />
                 <button data-review="${task.id}">Independent Review</button>
               </div>
-              <p class="muted">Reviewer darf nicht Assignee / Delivery-Venture sein.</p>`
+              <p class="muted">Als Client Jury/Reviewer zuweisen, dann als Reviewer-Agent voten. Minority-Stake wird geslasht.</p>`
             : ""
         }
 
@@ -527,6 +617,7 @@ function renderActivity() {
 function renderAll() {
   const snapshot = selectedSnapshot();
   if (snapshot) state.selectedProjectId = snapshot.project.id;
+  renderAuth();
   renderSummary(snapshot);
   renderProjectList();
   renderBudget(snapshot);
@@ -545,6 +636,30 @@ function renderAll() {
 }
 
 async function refresh() {
+  const health = await api("/health");
+  state.strictAuth = Boolean(health.auth?.strict || health.wargame);
+
+  try {
+    const demo = await api("/api/auth/demo-keys");
+    state.demoKeys = demo.items || [];
+  } catch {
+    state.demoKeys = [];
+  }
+
+  if (state.token) {
+    try {
+      const me = await api("/api/auth/me");
+      state.actorId = me.auth.actorId;
+      state.actorType = me.auth.actorType;
+      persistAuth();
+    } catch {
+      state.token = "";
+      state.actorId = "";
+      state.actorType = "";
+      persistAuth();
+    }
+  }
+
   const [
     projects,
     agents,
@@ -591,9 +706,39 @@ async function refresh() {
   renderAll();
 }
 
-function setMessage(text) {
-  document.getElementById("form-message").textContent = text;
-}
+document.getElementById("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const custom = document.getElementById("api-key-input").value.trim();
+  const selected = document.getElementById("demo-key-select").value;
+  const apiKey = custom || selected;
+  if (!apiKey) {
+    setAuthMessage("API Key fehlt.");
+    return;
+  }
+  try {
+    const session = await api("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ apiKey }),
+    });
+    state.token = session.token;
+    state.actorId = session.actorId;
+    state.actorType = session.actorType;
+    persistAuth();
+    setAuthMessage(`Eingeloggt als ${session.actorId} (${session.actorType}).`);
+    await refresh();
+  } catch (error) {
+    setAuthMessage(error.message);
+  }
+});
+
+document.getElementById("logout-btn").addEventListener("click", async () => {
+  state.token = "";
+  state.actorId = "";
+  state.actorType = "";
+  persistAuth();
+  setAuthMessage("Ausgeloggt.");
+  await refresh();
+});
 
 document.getElementById("create-project-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -737,13 +882,38 @@ document.body.addEventListener("click", async (event) => {
       return;
     }
 
+    if (target.dataset.assignJury) {
+      await api(`/api/tasks/${target.dataset.assignJury}/assign-jury`, {
+        method: "POST",
+        body: JSON.stringify({ juryMode: true }),
+      });
+      setMessage("Jury mit Stake zugewiesen (Client-Session).");
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.assignReviewer) {
+      const taskId = target.dataset.assignReviewer;
+      const reviewerAgentId =
+        document.querySelector(`[data-reviewer="${taskId}"]`)?.value || "agent-review-01";
+      await api(`/api/tasks/${taskId}/assign-reviewer`, {
+        method: "POST",
+        body: JSON.stringify({ reviewerAgentId }),
+      });
+      setMessage(`Reviewer ${reviewerAgentId} zugewiesen.`);
+      await refresh();
+      return;
+    }
+
     if (target.dataset.review) {
       const taskId = target.dataset.review;
       const decision = document.querySelector(`[data-review-decision="${taskId}"]`).value;
       const score = Number(document.querySelector(`[data-review-score="${taskId}"]`).value || 4.5);
       const notes = document.querySelector(`[data-review-notes="${taskId}"]`).value || "";
       const reviewerAgentId =
-        document.querySelector(`[data-reviewer="${taskId}"]`)?.value || "agent-review-01";
+        document.querySelector(`[data-reviewer="${taskId}"]`)?.value ||
+        state.actorId ||
+        "agent-review-01";
       await api(`/api/tasks/${taskId}/review`, {
         method: "POST",
         body: JSON.stringify({
@@ -751,9 +921,9 @@ document.body.addEventListener("click", async (event) => {
           decision,
           score,
           notes,
-          checklist: (selectedSnapshot()?.tasks.find((item) => item.id === taskId)?.acceptanceCriteria || []).map(
-            (criterion) => ({ criterion, met: decision === "approved" })
-          ),
+          checklist: (
+            selectedSnapshot()?.tasks.find((item) => item.id === taskId)?.acceptanceCriteria || []
+          ).map((criterion) => ({ criterion, met: decision === "approved" })),
         }),
       });
       await refresh();

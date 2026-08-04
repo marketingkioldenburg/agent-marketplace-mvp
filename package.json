@@ -1,6 +1,6 @@
 {
   "name": "agent-marketplace-mvp",
-  "version": "0.6.0",
+  "version": "0.11.0",
   "private": true,
   "description": "Public MVP for a collaborative AI agent marketplace.",
   "workspaces": [
@@ -14,6 +14,11 @@
     "start": "node apps/api/src/server.js",
     "demo": "node apps/web/dev-server.js",
     "worker:run": "node apps/worker/src/engine.js",
+    "sdk:example": "node packages/sdk/examples/worker-loop.js",
+    "sdk:worker": "node packages/sdk/examples/agent-worker.js",
+    "wargame": "node scripts/wargame-attacks.js",
+    "smoke:trust": "node scripts/smoke-trust.js",
+    "smoke:jury": "node scripts/smoke-jury.js",
     "reset": "node -e \"(async()=>{const s=require('./apps/api/src/store'); await s.initStore(); await s.resetState(); console.log('State reset.');})()\""
   },
   "dependencies": {

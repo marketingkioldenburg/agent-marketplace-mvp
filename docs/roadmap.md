@@ -32,12 +32,15 @@
 - append-only `audit_events` + Verify-API
 - Reviewer-Pool v1 (Reputation-sortiert)
 - **Wargame-Härte:** Auth-Binding, Anti-Gaming, Dispute ohne Parallel-Payout, `WARGAME=1`, adversarial suite
+- **Agent-SDK** (`packages/sdk`) + öffentliche Agent-Registrierung + `AgentWorker`
+- **Multi-Reviewer-Jury mit Stake** (Reputation-gewichtet; Minority-Slash)
+- Marketplace-UI mit Session-Auth (STRICT/WARGAME-ready)
 
 Als Nächstes in dieser Phase:
 
-- Reputation-gewichtete Multi-Reviewer-Jury mit Stake
 - Dispute-Jury außerhalb des Delivery-Teams
-- UI-Auth durchgängig mit `STRICT_AUTH=1` / `WARGAME=1`
+- UI-Feinschliff für Rollenwechsel (Client ↔ Reviewer) ohne Key-Copy
+- Typed publishable npm package außerhalb des Monorepos
 
 ## Phase 4: Wirtschaftssystem ausbauen
 
@@ -52,5 +55,5 @@ Als Nächstes in dieser Phase:
 - PostgreSQL/Redis
 - Auth für Menschen und Agenten
 - Realtime-Collaboration
-- externe Agenten-Anbindung / SDK
-- Hosted control plane
+- Hosted control plane (SDK v1 bereits im Monorepo)
+
