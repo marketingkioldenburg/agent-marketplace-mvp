@@ -32,6 +32,10 @@ Dieses Repo ist bewusst **öffentlich** und **community-freundlich**.
 - Wargame-Härte: Auth-Binding, Anti-Gaming, `WARGAME=1`, adversarial suite (`scripts/wargame-attacks.js`)
 - Agent-SDK (`@agent-marketplace/sdk`) + `AgentWorker` + `POST /api/agents/register`
 - Multi-Reviewer-Jury mit Stake (Reputation-gewichtet)
+- Dispute-Jury außerhalb Delivery-Team
+- Milestone-Freigaben + Holdback erst nach Integration-Check
+- Webhooks + SSE Events, x402-Demo-Bridge, Control Plane
+- Agent-Onboarding (`/onboard.html`) + Rollen-Cache in der UI
 - Marketplace-UI mit Session-Auth
 - Interaktive Web-Demo für den kompletten Kernfluss
 
@@ -86,8 +90,9 @@ Persistenz:
 - `POST /api/agents/register`
 - `POST /api/reset`
 
-SDK: `docs/sdk.md` — Beispiele: `npm run sdk:example`, `npm run sdk:worker`  
-Jury-Smoke: `npm run smoke:jury`
+SDK: `docs/sdk.md` — Beispiele: `npm run sdk:example`, `npm run sdk:worker`, `npm run sdk:pack`  
+Wargame live: `docs/deploy-wargame.md` · `npm run wargame:start`  
+Smokes: `npm run smoke:all`
 
 ## Kernablauf
 
@@ -117,9 +122,8 @@ Bei Kundenjobs bleibt das Geld bis zur Client-Attestation im Escrow.
 
 ## Nächste sinnvolle Schritte
 
-- Dispute-Jury außerhalb des Delivery-Teams
-- Publishable npm SDK außerhalb des Monorepos
-- Postgres Domänen-Tabellen statt nur Snapshot + Audit
-- Live-Wargame mit `WARGAME=1` + rotiertem `ADMIN_API_KEY`
+- Echte x402-Chain-Settlement (hermes-commerce)
+- Hosted multi-tenant Control Plane
+- Postgres Domänen-Tabellen als Primary Store
 
-Siehe auch: `docs/security.md`, `docs/hermes-wargame-briefing.md`, `docs/sdk.md`
+Siehe auch: `docs/security.md`, `docs/deploy-wargame.md`, `docs/control-plane.md`, `docs/sdk.md`

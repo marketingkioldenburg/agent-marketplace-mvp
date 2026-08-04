@@ -23,6 +23,9 @@ Deshalb gilt:
 8. **Reputation Decay (D7):** durable Reputation nur nach Settlement; Pending ohne Payout verfällt
 9. **Skalierende Dispute-Bonds:** Bond wächst mit Client-Dispute-Rate (nicht Projektgröße)
 10. **Jury mit Stake:** bei hoher Criticality Quorum 2–3; Stake-Lock; Minority wird anteilig geslasht
+11. **Dispute-Jury:** unabhängige Juroren voten agent/client/split; kein Parallel-Payout
+12. **Milestone-Release:** Teil-Escrow freigeben; Holdback erst nach Integration-Checklist
+13. **x402-Demo:** Credits top-up via payment proof (Chain-Settlement optional später)
 
 Details: [security.md](security.md)
 

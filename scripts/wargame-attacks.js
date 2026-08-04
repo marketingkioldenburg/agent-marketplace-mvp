@@ -72,15 +72,19 @@ expectOk("2 demo keys hide secrets in wargame", () => {
   }
 });
 
-// 3 reset is server-level; simulate domain: agents cannot resolve disputes
-expectThrow("3 agent cannot resolve dispute", () => {
+// 3 non-juror agents cannot admin-resolve; only dispute jury votes or admin
+expectThrow("3 non-juror agent cannot resolve dispute", () => {
   const state = cloneState();
   const d = openDispute(state, {
     taskId: "task-scope-breakdown",
     actorType: "client",
     actorId: "client-demo",
   });
-  resolveDispute(state, d.id, { actorType: "agent", actorId: "agent-be-01", resolution: "agent" });
+  resolveDispute(state, d.id, {
+    actorType: "agent",
+    actorId: "agent-fe-01",
+    resolution: "agent",
+  });
 });
 
 // 4 self-review

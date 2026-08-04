@@ -42,6 +42,12 @@ function listWallets(state) {
     if (entry.entryType === LEDGER_ENTRY_TYPE.HOLDBACK) {
       wallet.pendingHoldbackCredits += entry.amount;
     }
+    if (entry.entryType === LEDGER_ENTRY_TYPE.RELEASE) {
+      wallet.pendingHoldbackCredits = Math.max(
+        0,
+        Number(wallet.pendingHoldbackCredits || 0) - entry.amount
+      );
+    }
     if (entry.entryType === LEDGER_ENTRY_TYPE.STAKE_LOCK) {
       wallet.balanceCredits -= entry.amount;
       wallet.stakedCredits = Number(wallet.stakedCredits || 0) + entry.amount;

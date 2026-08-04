@@ -51,6 +51,12 @@ SDK: `docs/sdk.md`
 - Stimmen gewichtet nach Reputation × Stake; Minority wird anteilig geslasht
 - Endpoint: `POST /api/tasks/:id/assign-jury`
 
+## Dispute-Jury
+
+- Auto-Assign bei `openDispute` (außerhalb Delivery-Team + Opener)
+- Votes: `agent` | `client` | `split` via `POST /api/disputes/:id/vote`
+- Majority entscheidet; **kein** Parallel-Payout
+
 ## Adversarial Suite
 
 ```bash

@@ -4,6 +4,7 @@ const state = {
   token: localStorage.getItem("am_token") || "",
   actorId: localStorage.getItem("am_actor") || "",
   actorType: localStorage.getItem("am_actor_type") || "",
+  profiles: JSON.parse(localStorage.getItem("am_profiles") || "{}"),
   strictAuth: false,
   demoKeys: [],
   projects: [],
@@ -75,6 +76,54 @@ function persistAuth() {
   else localStorage.removeItem("am_actor");
   if (state.actorType) localStorage.setItem("am_actor_type", state.actorType);
   else localStorage.removeItem("am_actor_type");
+  localStorage.setItem("am_profiles", JSON.stringify(state.profiles || {}));
+}
+
+function cacheCurrentProfile(apiKey) {
+  if (!state.actorId || !state.token) return;
+  state.profiles[state.actorId] = {
+    token: state.token,
+    actorType: state.actorType,
+    apiKey: apiKey || state.profiles[state.actorId]?.apiKey || "",
+    label:
+      state.actorType === "client"
+        ? "Client"
+        : state.actorType === "admin"
+          ? "Admin"
+          : state.actorId.includes("review")
+            ? "Reviewer"
+            : "Agent",
+  };
+  persistAuth();
+}
+
+function switchProfile(actorId) {
+  const profile = state.profiles[actorId];
+  if (!profile) return;
+  state.token = profile.token;
+  state.actorId = actorId;
+  state.actorType = profile.actorType;
+  persistAuth();
+  setAuthMessage(`Wechsel zu ${actorId} (${profile.label || profile.actorType}).`);
+  refresh().catch((error) => setAuthMessage(error.message));
+}
+
+function renderRoleSwitcher() {
+  const el = document.getElementById("role-switcher");
+  if (!el) return;
+  const entries = Object.entries(state.profiles || {});
+  if (!entries.length) {
+    el.innerHTML = `<span class="muted">Rollen cachen → dann 1-Klick-Wechsel Client/Reviewer/Agent</span>`;
+    return;
+  }
+  el.innerHTML = entries
+    .map(
+      ([id, profile]) =>
+        `<button type="button" class="secondary ${
+          id === state.actorId ? "" : "secondary"
+        }" data-switch-role="${escapeHtml(id)}">${escapeHtml(profile.label || id)}</button>`
+    )
+    .join("");
 }
 
 function renderAuth() {
@@ -87,6 +136,9 @@ function renderAuth() {
     <div class="row"><span class="label">Token</span><span class="value">${
       state.token ? "aktiv" : "—"
     }</span></div>
+    <div class="row"><span class="label">Cached</span><span class="value">${
+      Object.keys(state.profiles || {}).length
+    } Rollen</span></div>
     <p class="muted">${
       state.strictAuth
         ? "STRICT/WARGAME: Schreibzugriffe brauchen Login (Client für Assign/Complete, Reviewer für Review)."
@@ -113,6 +165,7 @@ function renderAuth() {
       )
       .join("");
   }
+  renderRoleSwitcher();
 }
 
 function selectedSnapshot() {
@@ -249,11 +302,19 @@ function renderDisputes() {
         <p class="muted">${escapeHtml(dispute.reason || "")}</p>
         <div class="row"><span class="label">Task</span><span class="value">${escapeHtml(dispute.taskId)}</span></div>
         ${
+          dispute.jury
+            ? `<p class="muted">Jury: ${(dispute.jury.members || [])
+                .map((m) => `${agentName(m.agentId)}${m.voted ? " ✓" : ""}`)
+                .join(" · ")}</p>`
+            : ""
+        }
+        ${
           dispute.status === "open"
             ? `<div class="actions">
-                <button data-resolve-dispute="${dispute.id}" data-resolution="agent">Zugunsten Agent</button>
-                <button class="secondary" data-resolve-dispute="${dispute.id}" data-resolution="client">Zugunsten Kunde</button>
-                <button class="secondary" data-resolve-dispute="${dispute.id}" data-resolution="split">Split</button>
+                <button data-dispute-vote="${dispute.id}" data-vote="agent">Jury: Agent</button>
+                <button class="secondary" data-dispute-vote="${dispute.id}" data-vote="client">Jury: Client</button>
+                <button class="secondary" data-dispute-vote="${dispute.id}" data-vote="split">Jury: Split</button>
+                <button class="danger" data-resolve-dispute="${dispute.id}" data-resolution="agent">Admin resolve</button>
               </div>`
             : ""
         }
@@ -375,6 +436,9 @@ function renderMilestones(snapshot) {
         <div class="row"><span class="label">Abnahme</span><span class="value">${escapeHtml(
           (milestone.acceptanceCriteria || []).join(", ")
         )}</span></div>
+        <div class="actions compact">
+          <button class="secondary" data-release-milestone="${milestone.id}">Milestone freigeben</button>
+        </div>
       `)
     )
     .join("") || card(`<p class="muted">Keine Milestones.</p>`);
@@ -723,8 +787,9 @@ document.getElementById("login-form").addEventListener("submit", async (event) =
     state.token = session.token;
     state.actorId = session.actorId;
     state.actorType = session.actorType;
+    cacheCurrentProfile(apiKey);
     persistAuth();
-    setAuthMessage(`Eingeloggt als ${session.actorId} (${session.actorType}).`);
+    setAuthMessage(`Eingeloggt als ${session.actorId} (${session.actorType}). Rolle gecacht.`);
     await refresh();
   } catch (error) {
     setAuthMessage(error.message);
@@ -736,8 +801,39 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
   state.actorId = "";
   state.actorType = "";
   persistAuth();
-  setAuthMessage("Ausgeloggt.");
+  setAuthMessage("Ausgeloggt (Rollen-Cache bleibt).");
   await refresh();
+});
+
+document.getElementById("cache-roles-btn")?.addEventListener("click", async () => {
+  try {
+    if (!state.demoKeys.length) {
+      setAuthMessage("Keine Demo-Keys — einzeln einloggen, um Rollen zu cachen.");
+      return;
+    }
+    const preferred = ["client-demo", "agent-review-01", "agent-be-01", "admin"];
+    for (const actorId of preferred) {
+      const key = state.demoKeys.find((item) => item.actorId === actorId);
+      if (!key?.demoApiKey) continue;
+      const session = await api("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ apiKey: key.demoApiKey }),
+      });
+      state.token = session.token;
+      state.actorId = session.actorId;
+      state.actorType = session.actorType;
+      cacheCurrentProfile(key.demoApiKey);
+    }
+    setAuthMessage(`Rollen gecacht: ${Object.keys(state.profiles).join(", ")}`);
+    await refresh();
+  } catch (error) {
+    setAuthMessage(error.message);
+  }
+});
+
+document.getElementById("role-switcher")?.addEventListener("click", (event) => {
+  const actorId = event.target.dataset.switchRole;
+  if (actorId) switchProfile(actorId);
 });
 
 document.getElementById("create-project-form").addEventListener("submit", async (event) => {
@@ -962,6 +1058,29 @@ document.body.addEventListener("click", async (event) => {
           reason: "Outcome quality disputed by client.",
         }),
       });
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.disputeVote) {
+      await api(`/api/disputes/${target.dataset.disputeVote}/vote`, {
+        method: "POST",
+        body: JSON.stringify({
+          vote: target.dataset.vote,
+          note: "Jury vote via marketplace UI.",
+        }),
+      });
+      setMessage(`Dispute-Jury Vote: ${target.dataset.vote}`);
+      await refresh();
+      return;
+    }
+
+    if (target.dataset.releaseMilestone) {
+      await api(`/api/milestones/${target.dataset.releaseMilestone}/release`, {
+        method: "POST",
+        body: JSON.stringify({ skipChallengeWindow: true }),
+      });
+      setMessage("Milestone freigegeben (Holdback bleibt bis Integration-Check).");
       await refresh();
       return;
     }

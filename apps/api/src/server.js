@@ -19,6 +19,7 @@ const {
   projectSettlementPreview,
   quoteTaskPrice,
   releaseHoldback,
+  releaseMilestone,
   resolveDispute,
   reviewTask,
   startTask,
@@ -26,6 +27,10 @@ const {
   completeProject,
   verifyProjectSettlement,
   assignReviewer,
+  assignDisputeJury,
+  evaluateHoldbackRelease,
+  milestoneReleasePreview,
+  submitIntegrationChecklist,
 } = require("../../../packages/shared/src/marketplace");
 const {
   addVentureMember,
@@ -56,6 +61,14 @@ const {
   isWargameMode,
 } = require("../../../packages/shared/src/security");
 const { registerAgent } = require("../../../packages/shared/src/agents");
+const {
+  deleteWebhook,
+  flushWebhookDeliveries,
+  listWebhooks,
+  registerWebhook,
+  DEFAULT_EVENTS,
+} = require("../../../packages/shared/src/webhooks");
+const { quoteX402, confirmX402 } = require("../../../packages/shared/src/x402");
 const { getAuditEvents, getState, getStoreInfo, initStore, resetState, saveState } = require("./store");
 
 const PORT = process.env.PORT || 4000;
@@ -64,6 +77,18 @@ const checkWriteRateLimit = createRateLimiter({
   windowMs: isWargameMode() ? 10_000 : 5_000,
   maxWrites: isWargameMode() ? 30 : 80,
 });
+const sseClients = new Set();
+
+function broadcastSse(event) {
+  const payload = `event: ${event.type || "message"}\ndata: ${JSON.stringify(event)}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(payload);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
 
 function sendJson(response, statusCode, payload) {
   response.writeHead(statusCode, {
@@ -103,6 +128,10 @@ function notFound(response) {
 
 function withPersistence(result) {
   saveState();
+  const state = getState();
+  const latest = (state.activity || [])[0];
+  if (latest) broadcastSse(latest);
+  flushWebhookDeliveries(state).catch(() => {});
   return result;
 }
 
@@ -182,7 +211,7 @@ async function handleRequest(request, response) {
     sendJson(response, 200, {
       ok: true,
       service: "agent-marketplace-api",
-      version: "0.11.0",
+      version: "0.12.0",
       persistence: getStoreInfo(),
       pricingModel: "outcome",
       wargame: isWargameMode(),
@@ -195,6 +224,9 @@ async function handleRequest(request, response) {
         antiGaming: true,
         authBound: true,
         juryStake: true,
+        disputeJury: true,
+        holdbackGates: true,
+        milestoneRelease: true,
       },
       auth: {
         strict: isStrictAuth(),
@@ -206,6 +238,8 @@ async function handleRequest(request, response) {
         agentRegister: true,
         agentWorker: true,
       },
+      payments: { x402Demo: true },
+      realtime: { sse: true, webhooks: true },
     });
     return;
   }
@@ -298,7 +332,184 @@ async function handleRequest(request, response) {
     try {
       const payload = withActor(await readJson(request), writeAuth);
       const dispute = withPersistence(resolveDispute(state, parts[2], payload));
-      sendJson(response, 200, { message: "Dispute resolved.", dispute });
+      sendJson(response, 200, {
+        message: dispute.message || "Dispute resolved.",
+        dispute: dispute.dispute || dispute,
+        jury: dispute.jury || dispute.jury || undefined,
+      });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (
+    request.method === "POST" &&
+    parts[0] === "api" &&
+    parts[1] === "disputes" &&
+    parts[2] &&
+    parts[3] === "assign-jury"
+  ) {
+    try {
+      const payload = withActor(await readJson(request), writeAuth);
+      const dispute = withPersistence(assignDisputeJury(state, parts[2], payload));
+      sendJson(response, 200, { message: "Dispute jury assigned.", dispute });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (
+    request.method === "POST" &&
+    parts[0] === "api" &&
+    parts[1] === "disputes" &&
+    parts[2] &&
+    parts[3] === "vote"
+  ) {
+    try {
+      const payload = withActor(await readJson(request), writeAuth);
+      const result = withPersistence(
+        resolveDispute(state, parts[2], { ...payload, vote: payload.vote || payload.resolution })
+      );
+      sendJson(response, 200, {
+        message: result.message || "Dispute jury vote recorded.",
+        dispute: result.dispute || result,
+        jury: result.jury,
+      });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/events") {
+    sendJson(response, 200, { items: (state.eventLog || state.activity || []).slice(0, 100) });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/events/stream") {
+    response.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+      "Access-Control-Allow-Origin": "*",
+    });
+    response.write(`event: hello\ndata: ${JSON.stringify({ ok: true, ts: Date.now() })}\n\n`);
+    sseClients.add(response);
+    request.on("close", () => sseClients.delete(response));
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/webhooks") {
+    sendJson(response, 200, { items: listWebhooks(state), eventTypes: DEFAULT_EVENTS });
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/webhooks") {
+    try {
+      const payload = withActor(await readJson(request), writeAuth);
+      const hook = withPersistence(registerWebhook(state, payload));
+      sendJson(response, 201, { message: "Webhook registered.", webhook: hook });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (
+    request.method === "POST" &&
+    parts[0] === "api" &&
+    parts[1] === "webhooks" &&
+    parts[2] &&
+    parts[3] === "delete"
+  ) {
+    try {
+      assertRole(writeAuth, [ACTOR_TYPES.ADMIN, ACTOR_TYPES.CLIENT, ACTOR_TYPES.AGENT]);
+      const result = withPersistence(deleteWebhook(state, parts[2]));
+      sendJson(response, 200, result);
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/payments/x402/quote") {
+    try {
+      const payload = await readJson(request);
+      sendJson(response, 200, quoteX402(payload));
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/payments/x402/confirm") {
+    try {
+      const payload = withActor(await readJson(request), writeAuth);
+      const result = withPersistence(confirmX402(state, payload));
+      sendJson(response, 201, { message: "x402 payment confirmed; credits minted.", ...result });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/control-plane") {
+    sendJson(response, 200, {
+      service: "agent-marketplace-control-plane",
+      version: "0.12.0",
+      hosts: {
+        api: `http://localhost:${PORT}`,
+        web: `http://localhost:${process.env.WEB_PORT || 3000}`,
+      },
+      features: {
+        wargame: isWargameMode(),
+        strictAuth: isStrictAuth(),
+        sse: true,
+        webhooks: true,
+        x402Demo: true,
+        disputeJury: true,
+        milestoneRelease: true,
+        holdbackGates: true,
+        domainTables: Boolean(process.env.DOMAIN_TABLES),
+      },
+      persistence: getStoreInfo(),
+      sseClients: sseClients.size,
+      agents: (state.agents || []).length,
+      openTasks: (state.tasks || []).filter((item) =>
+        ["open", "assigned", "inProgress", "submitted", "rework"].includes(item.status)
+      ).length,
+    });
+    return;
+  }
+
+  if (
+    request.method === "GET" &&
+    parts[0] === "api" &&
+    parts[1] === "milestones" &&
+    parts[2] &&
+    parts[3] === "preview"
+  ) {
+    try {
+      sendJson(response, 200, milestoneReleasePreview(state, parts[2]));
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (
+    request.method === "POST" &&
+    parts[0] === "api" &&
+    parts[1] === "milestones" &&
+    parts[2] &&
+    parts[3] === "release"
+  ) {
+    try {
+      const payload = withActor(await readJson(request), writeAuth);
+      const result = withPersistence(releaseMilestone(state, parts[2], payload));
+      sendJson(response, 200, { message: "Milestone released.", ...result });
     } catch (error) {
       sendJson(response, statusFromError(error), { error: error.message });
     }
@@ -713,12 +924,26 @@ async function handleRequest(request, response) {
       }
 
       if (request.method === "POST" && action === "release-holdback") {
-        const result = withPersistence(releaseHoldback(state, taskId));
+        const result = withPersistence(releaseHoldback(state, taskId, payload));
         sendJson(response, 200, { message: "Holdback released.", ...result });
         return;
       }
+
+      if (request.method === "GET" && action === "holdback") {
+        sendJson(response, 200, evaluateHoldbackRelease(state, taskId));
+        return;
+      }
+
+      if (request.method === "POST" && action === "integration-checklist") {
+        const result = withPersistence(submitIntegrationChecklist(state, taskId, payload));
+        sendJson(response, 200, { message: "Integration checklist saved.", ...result });
+        return;
+      }
     } catch (error) {
-      sendJson(response, statusFromError(error), { error: error.message });
+      sendJson(response, statusFromError(error), {
+        error: error.message,
+        evaluation: error.evaluation || undefined,
+      });
       return;
     }
   }

@@ -35,6 +35,14 @@ const {
   requiredReviewerQuorum,
   recordJuryVote,
 } = require("./jury");
+const { assignDisputeJury, voteDisputeJury } = require("./disputeJury");
+const { emitMarketplaceEvent } = require("./webhooks");
+const {
+  evaluateHoldbackRelease,
+  releaseHoldbackIfReady,
+  submitIntegrationChecklist,
+} = require("./holdback");
+const { completeMilestone, milestoneReleasePreview } = require("./milestones");
 const crypto = require("crypto");
 
 function cloneState() {
@@ -78,16 +86,32 @@ function makeId(prefix) {
 
 function pushActivity(state, type, message, extras = {}) {
   state.activity = state.activity || [];
-  state.activity.unshift({
+  const item = {
     id: makeId("activity"),
     type,
     message,
     createdAt: nowIso(),
     ...extras,
-  });
+  };
+  state.activity.unshift(item);
   if (state.activity.length > 200) {
     state.activity = state.activity.slice(0, 200);
   }
+  try {
+    emitMarketplaceEvent(state, {
+      type,
+      message,
+      projectId: extras.projectId,
+      taskId: extras.taskId,
+      ventureId: extras.ventureId,
+      disputeId: extras.disputeId,
+      milestoneId: extras.milestoneId,
+      payload: extras,
+    });
+  } catch {
+    // event fan-out must never break core writes
+  }
+  return item;
 }
 
 function committedBudget(state, projectId) {
@@ -1495,7 +1519,7 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
       throw new Error(`Venture not found for settlement: ${assignment.ventureId}`);
     }
 
-    const totalToDistribute = payout.agentNet + payout.holdback;
+    const totalToDistribute = payout.agentNet;
     venture.treasuryCredits += totalToDistribute;
 
     state.ledger.push({
@@ -1510,6 +1534,21 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
       ventureId: venture.id,
       settlement: "project_completion",
     });
+
+    if (payout.holdback > 0) {
+      state.ledger.push({
+        id: makeId("ledger-holdback"),
+        projectId: task.projectId,
+        taskId: task.id,
+        agentId: assignment.agentId,
+        entryType: LEDGER_ENTRY_TYPE.HOLDBACK,
+        amount: payout.holdback,
+        currencyOrCredits: "credits",
+        createdAt,
+        ventureId: venture.id,
+        settlement: "project_completion",
+      });
+    }
 
     venture.members.forEach((member) => {
       const amount = Math.round(totalToDistribute * member.share);
@@ -1544,14 +1583,13 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
       throw new Error(`No assignee for settled task: ${task.id}`);
     }
 
-    const totalToAgent = payout.agentNet + payout.holdback;
     const payoutEntry = {
       id: makeId("ledger-payout"),
       projectId: task.projectId,
       taskId: task.id,
       agentId,
       entryType: LEDGER_ENTRY_TYPE.PAYOUT,
-      amount: totalToAgent,
+      amount: payout.agentNet,
       currencyOrCredits: "credits",
       createdAt,
       settlement: "project_completion",
@@ -1569,7 +1607,24 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
     };
     state.ledger.push(payoutEntry, feeEntry);
     entries.push(payoutEntry, feeEntry);
-    commitReputationOnSettlement(state, agentId, totalToAgent, task.id);
+
+    if (payout.holdback > 0) {
+      const holdbackEntry = {
+        id: makeId("ledger-holdback"),
+        projectId: task.projectId,
+        taskId: task.id,
+        agentId,
+        entryType: LEDGER_ENTRY_TYPE.HOLDBACK,
+        amount: payout.holdback,
+        currencyOrCredits: "credits",
+        createdAt,
+        settlement: "project_completion",
+      };
+      state.ledger.push(holdbackEntry);
+      entries.push(holdbackEntry);
+    }
+
+    commitReputationOnSettlement(state, agentId, payout.agentNet, task.id);
   }
 
   task.settled = true;
@@ -1751,10 +1806,8 @@ function assignVentureToTask(state, taskId, payload) {
   };
 }
 
-function releaseHoldback(state, taskId) {
-  throw new Error(
-    "Per-task holdback release is disabled. Credits are paid when the project is completed via POST /api/projects/:id/complete (or on venture product sale)."
-  );
+function releaseHoldback(state, taskId, payload = {}) {
+  return releaseHoldbackIfReady(state, taskId, payload);
 }
 
 function openDispute(state, payload) {
@@ -1804,7 +1857,6 @@ function openDispute(state, payload) {
   };
   state.disputes.unshift(dispute);
   task.status = TASK_STATUS.REWORK;
-  // Dispute voids escrow line and pending reputation from unsettled approvals on this task.
   task.pendingSettlement = null;
   (state.reviews || [])
     .filter((item) => item.taskId === task.id && item.pendingRepDelta && !item.repSettled)
@@ -1838,6 +1890,16 @@ function openDispute(state, payload) {
     bondMultiplier: bondInfo.multiplier,
   });
 
+  try {
+    assignDisputeJury(state, dispute.id, {
+      actorType: ACTOR_TYPES.ADMIN,
+      actorId: "system",
+      jurorAgentIds: payload.jurorAgentIds,
+    });
+  } catch {
+    // jury optional if not enough independent agents yet
+  }
+
   pushAudit(state, {
     eventType: "dispute.opened",
     actorType: actorType || ACTOR_TYPES.CLIENT,
@@ -1851,6 +1913,9 @@ function openDispute(state, payload) {
       bondCredits: bond,
       bondStats: bondInfo.stats,
       bondMultiplier: bondInfo.multiplier,
+      jury: dispute.jury
+        ? { memberIds: dispute.jury.members.map((item) => item.agentId) }
+        : null,
     },
   });
   pushActivity(state, "dispute.opened", `Dispute opened for "${task.title}".`, {
@@ -1870,8 +1935,26 @@ function resolveDispute(state, disputeId, payload) {
     throw new Error(`Dispute already resolved: ${dispute.status}`);
   }
 
-  if (payload.actorType && payload.actorType !== ACTOR_TYPES.ADMIN) {
-    const error = new Error("Only admin may resolve disputes.");
+  // Jury path: non-admin jurors vote; majority auto-resolves.
+  if (payload.vote || (payload.actorType === ACTOR_TYPES.AGENT && payload.resolution)) {
+    const juryResult = voteDisputeJury(state, disputeId, payload);
+    if (!juryResult.finalized) {
+      return {
+        dispute: juryResult.dispute,
+        jury: juryResult,
+        message: "Dispute jury vote recorded; awaiting majority.",
+      };
+    }
+    payload = {
+      ...payload,
+      actorType: ACTOR_TYPES.ADMIN,
+      actorId: "dispute-jury",
+      resolution: juryResult.resolution,
+      note: payload.note || `Jury majority: ${juryResult.resolution}`,
+      fromJury: true,
+    };
+  } else if (payload.actorType && payload.actorType !== ACTOR_TYPES.ADMIN) {
+    const error = new Error("Only admin or dispute jury may resolve disputes.");
     error.statusCode = 403;
     throw error;
   }
@@ -1882,8 +1965,6 @@ function resolveDispute(state, disputeId, payload) {
   const cap = Number(task?.pendingSettlement?.gross || task?.basePrice || 0);
   const amount = Math.min(Number(payload.amount || cap), cap);
 
-  // Disputes adjust task status only — they NEVER mint parallel payouts.
-  // Settlement remains exclusively via completeProject / product sale.
   if (resolution === "client") {
     dispute.status = DISPUTE_STATUS.RESOLVED_CLIENT;
     if (task) {
@@ -1915,6 +1996,7 @@ function resolveDispute(state, disputeId, payload) {
   dispute.resolutionNote = payload.note || "";
   dispute.blocksSettlement = false;
   dispute.resolvedAmountCap = amount;
+  dispute.resolvedByJury = Boolean(payload.fromJury);
 
   const project = state.projects.find((item) => item.id === dispute.projectId);
   const stillOpen = (state.disputes || []).some(
@@ -1936,6 +2018,7 @@ function resolveDispute(state, disputeId, payload) {
       resolution: dispute.status,
       note: dispute.resolutionNote,
       noParallelPayout: true,
+      fromJury: Boolean(payload.fromJury),
     },
   });
   pushActivity(state, "dispute.resolved", `Dispute ${dispute.id} resolved as ${dispute.status}.`, {
@@ -1947,11 +2030,21 @@ function resolveDispute(state, disputeId, payload) {
   return dispute;
 }
 
+function releaseMilestone(state, milestoneId, payload = {}) {
+  return completeMilestone(state, milestoneId, payload, {
+    settleTaskLine,
+    calculateTaskPayout,
+    getLatestApprovedReview,
+    emitEvent: emitMarketplaceEvent,
+  });
+}
+
 module.exports = {
   acceptApplication,
   amendTaskSpec,
   applyToTask,
   applyReputationDecay,
+  assignDisputeJury,
   assignJury,
   assignReviewer,
   assignTask,
@@ -1966,19 +2059,24 @@ module.exports = {
   createProject,
   createTask,
   effectiveReputation,
+  evaluateHoldbackRelease,
   getProjectSnapshot,
   hashCriteria,
   listAgentWorkloads,
   listIndependentReviewers,
   listProjectAudit,
+  milestoneReleasePreview,
   openDispute,
   projectSettlementPreview,
   quoteTaskPrice,
   rankAgentsForTask,
   releaseHoldback,
+  releaseMilestone,
   resolveDispute,
   reviewTask,
   startTask,
   submitDeliverable,
+  submitIntegrationChecklist,
   verifyProjectSettlement,
+  voteDisputeJury,
 };
