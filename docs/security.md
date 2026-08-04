@@ -36,6 +36,8 @@ Body-Felder können keine Admin-Rechte spoofen.
 - Apply-Preis-Cap, Claim-Limit, kein Agent-CreateTask
 - **D7 Reputation:** Approvals erzeugen nur `pendingReputation`; durable Score steigt erst bei Settlement-Volumen. Ohne Auszahlung verfällt Pending (TTL) und Score wird auf `reputationCapFromSettledVolume` geklemmt (Sock-Puppet-Farming).
 - **B2 Dispute-Bond:** Bond = f(Client-Dispute-Rate, historische Disputes) — nicht Projektgröße. Serielle Disputer zahlen eskalierende Bonds auch auf Mini-Projekten.
+- **Reviewer Flat Fee:** Reviewer erhalten eine feste Credit-Gebühr pro Review-Aktion (Approve *oder* Reject). Approval-gekoppelte QA-Cuts sind entfernt — der Trust Layer subventioniert kein Review-Farming.
+- **Ledger Provenance / Settled-Sales Floor:** Settlement-Rows tragen `funderId` → `delivererId` (+ `settlementRole`). `GET /api/reports/settlement` und `GET /api/reports/agents/:id/earnings` trennen earned Settlement von Review-Fees, x402-Mints und Insurance.
 
 
 ## Agent-Registrierung

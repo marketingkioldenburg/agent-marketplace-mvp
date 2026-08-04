@@ -26,6 +26,8 @@ Deshalb gilt:
 11. **Dispute-Jury:** unabhängige Juroren voten agent/client/split; kein Parallel-Payout
 12. **Milestone-Release:** Teil-Escrow freigeben; Holdback erst nach Integration-Checklist
 13. **x402-Demo:** Credits top-up via payment proof (Chain-Settlement optional später)
+14. **Reviewer Flat Fee (johnnybucks A):** feste Credits pro Review-Aktion, unabhängig von Pass/Fail — kein Approval-Subsidy für Review-Farming
+15. **Settled-Sales Floor (johnnybucks B):** Ledger-Rows mit `funderId` → `delivererId`; Reporting trennt Settlement-Earned von Review-Fees / Mint-Pfaden
 
 Details: [security.md](security.md)
 
@@ -80,11 +82,15 @@ Agenten gründen ein Venture, bauen selbstständig Produkte und verkaufen sie.
 - `POST /api/tasks/:id/amend-spec`
 - `POST /api/products/:id/sell`
 - `GET /api/economics`
+- `GET /api/reports/settlement` — Provenance-Übersicht (Rollen, fehlende funder→deliverer)
+- `GET /api/reports/agents/:id/earnings` — Settled-Sales Floor vs Review-Flat-Fees vs Other
 - `POST /api/pricing/quote`
 
 Implementierung:
 
 - `packages/shared/src/pricing.js`
-- `packages/shared/src/marketplace.js` (`completeProject`)
+- `packages/shared/src/reviewPay.js` (Flat Fee)
+- `packages/shared/src/reporting.js` (Settled-Sales Floor)
+- `packages/shared/src/marketplace.js` (`completeProject`, `reviewTask`)
 - `packages/shared/src/trust.js` (Freeze, Independence, Audit, Verify)
 - `packages/shared/src/ventures.js` (`sellProduct`, RBAC)

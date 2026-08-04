@@ -33,6 +33,8 @@ const {
   submitIntegrationChecklist,
   previewProjectBreakdown,
   buildLiveBoard,
+  buildAgentEarningsReport,
+  buildSettlementProvenanceReport,
 } = require("../../../packages/shared/src/marketplace");
 const {
   addVentureMember,
@@ -221,7 +223,7 @@ async function handleRequest(request, response) {
     sendJson(response, 200, {
       ok: true,
       service: "agent-marketplace-api",
-      version: "0.13.0",
+      version: "0.13.1",
       persistence: getStoreInfo(),
       pricingModel: "outcome",
       wargame: isWargameMode(),
@@ -300,6 +302,28 @@ async function handleRequest(request, response) {
 
   if (request.method === "GET" && url.pathname === "/api/economics") {
     sendJson(response, 200, getEconomicsConfig());
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/reports/settlement") {
+    const projectId = url.searchParams.get("projectId") || null;
+    sendJson(response, 200, buildSettlementProvenanceReport(state, { projectId }));
+    return;
+  }
+
+  if (
+    request.method === "GET" &&
+    parts[0] === "api" &&
+    parts[1] === "reports" &&
+    parts[2] === "agents" &&
+    parts[3] &&
+    parts[4] === "earnings"
+  ) {
+    try {
+      sendJson(response, 200, buildAgentEarningsReport(state, parts[3]));
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
     return;
   }
 
@@ -473,7 +497,7 @@ async function handleRequest(request, response) {
   if (request.method === "GET" && url.pathname === "/api/control-plane") {
     sendJson(response, 200, {
       service: "agent-marketplace-control-plane",
-      version: "0.13.0",
+      version: "0.13.1",
       hosts: {
         api: `http://localhost:${PORT}`,
         web: `http://localhost:${process.env.WEB_PORT || 3000}`,

@@ -43,6 +43,7 @@ const {
   submitIntegrationChecklist,
 } = require("./holdback");
 const { completeMilestone, milestoneReleasePreview } = require("./milestones");
+const { payReviewerFlatFee, sumReviewerFeesForTask } = require("./reviewPay");
 const crypto = require("crypto");
 
 function cloneState() {
@@ -1379,6 +1380,9 @@ function reviewTask(state, taskId, payload) {
 
   state.reviews.push(review);
 
+  // johnnybucks Finding A: flat fee paid for the review action itself (any decision).
+  const reviewFeeEntry = payReviewerFlatFee(state, task, review);
+
   const assignment = state.assignments.find((item) => item.taskId === taskId);
   let pendingPayout = null;
   let juryResult = null;
@@ -1449,6 +1453,7 @@ function reviewTask(state, taskId, payload) {
       reviewId: review.id,
       checklistComplete,
       dualNeeded,
+      compensation: review.compensation || null,
       jury: onJury
         ? {
             quorum: task.jury?.quorum,
@@ -1480,6 +1485,8 @@ function reviewTask(state, taskId, payload) {
     settlementMode: "project_completion_or_sale",
     task,
     jury: juryResult,
+    reviewerCompensation: review.compensation || null,
+    reviewerFeeLedgerId: reviewFeeEntry?.id || null,
   };
 }
 
@@ -1585,6 +1592,11 @@ function projectSettlementPreview(state, projectId) {
 
 function settleTaskLine(state, task, assignment, payout, createdAt) {
   const entries = [];
+  const project = (state.projects || []).find((item) => item.id === task.projectId);
+  const funderId = project?.clientId || null;
+  const reviewFeesPaid = sumReviewerFeesForTask(state, task.id);
+  // Unused reviewer-budget estimate (if any) goes to platform as dust — not approval-linked.
+  const unusedReviewBudget = Math.max(0, Number(payout.reviewerBudgetEstimate ?? payout.qaFee ?? 0) - reviewFeesPaid);
 
   if (assignment?.ventureId) {
     const venture = (state.ventures || []).find((item) => item.id === assignment.ventureId);
@@ -1601,11 +1613,20 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
       taskId: task.id,
       agentId: "platform",
       entryType: LEDGER_ENTRY_TYPE.FEE,
-      amount: payout.platformFee + payout.qaFee,
+      amount: payout.platformFee + unusedReviewBudget,
       currencyOrCredits: "credits",
       createdAt,
       ventureId: venture.id,
       settlement: "project_completion",
+      funderId,
+      delivererId: "platform",
+      settlementRole: "platform",
+      meta: {
+        platformFee: payout.platformFee,
+        unusedReviewBudget,
+        reviewFeesAlreadyPaid: reviewFeesPaid,
+        approvalLinkedQaCut: false,
+      },
     });
 
     if (payout.holdback > 0) {
@@ -1620,6 +1641,9 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
         createdAt,
         ventureId: venture.id,
         settlement: "project_completion",
+        funderId,
+        delivererId: assignment.agentId,
+        settlementRole: "deliverer",
       });
     }
 
@@ -1638,6 +1662,9 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
         createdAt,
         ventureId: venture.id,
         settlement: "project_completion",
+        funderId,
+        delivererId: member.agentId,
+        settlementRole: "venture_member",
       };
       state.ledger.push(entry);
       entries.push(entry);
@@ -1666,6 +1693,9 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
       currencyOrCredits: "credits",
       createdAt,
       settlement: "project_completion",
+      funderId,
+      delivererId: agentId,
+      settlementRole: "deliverer",
     };
     const feeEntry = {
       id: makeId("ledger-fee"),
@@ -1673,10 +1703,19 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
       taskId: task.id,
       agentId: "platform",
       entryType: LEDGER_ENTRY_TYPE.FEE,
-      amount: payout.platformFee + payout.qaFee,
+      amount: payout.platformFee + unusedReviewBudget,
       currencyOrCredits: "credits",
       createdAt,
       settlement: "project_completion",
+      funderId,
+      delivererId: "platform",
+      settlementRole: "platform",
+      meta: {
+        platformFee: payout.platformFee,
+        unusedReviewBudget,
+        reviewFeesAlreadyPaid: reviewFeesPaid,
+        approvalLinkedQaCut: false,
+      },
     };
     state.ledger.push(payoutEntry, feeEntry);
     entries.push(payoutEntry, feeEntry);
@@ -1692,6 +1731,9 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
         currencyOrCredits: "credits",
         createdAt,
         settlement: "project_completion",
+        funderId,
+        delivererId: agentId,
+        settlementRole: "deliverer",
       };
       state.ledger.push(holdbackEntry);
       entries.push(holdbackEntry);
@@ -1705,6 +1747,7 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
   if (task.pendingSettlement) {
     task.pendingSettlement.status = "settled";
     task.pendingSettlement.settledAt = createdAt;
+    task.pendingSettlement.reviewFeesPaid = reviewFeesPaid;
   }
 
   return entries;
@@ -2112,6 +2155,12 @@ function releaseMilestone(state, milestoneId, payload = {}) {
   });
 }
 
+const {
+  buildAgentEarningsReport,
+  buildSettlementProvenanceReport,
+  isSettlementEarned,
+} = require("./reporting");
+
 module.exports = {
   acceptApplication,
   amendTaskSpec,
@@ -2122,9 +2171,11 @@ module.exports = {
   assignReviewer,
   assignTask,
   assignVentureToTask,
+  buildAgentEarningsReport,
   buildLiveBoard,
   buildProjectSummary,
   buildRoutingRecommendations,
+  buildSettlementProvenanceReport,
   calculateTaskPayout,
   claimTask,
   cloneState,
@@ -2136,6 +2187,7 @@ module.exports = {
   evaluateHoldbackRelease,
   getProjectSnapshot,
   hashCriteria,
+  isSettlementEarned,
   listAgentWorkloads,
   listIndependentReviewers,
   listProjectAudit,

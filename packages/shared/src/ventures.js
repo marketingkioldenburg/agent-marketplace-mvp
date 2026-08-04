@@ -386,6 +386,10 @@ function sellProduct(state, productId, payload = {}) {
 
   state.ledger = state.ledger || [];
   const createdAt = nowIso();
+  // Buyer funds the sale; members deliver. Provenance enables settled-sales floor.
+  const funderId =
+    payload.buyerId || payload.buyerAgentId || payload.clientId || "marketplace-buyer";
+
   state.ledger.push({
     id: makeId("ledger-sale"),
     projectId: null,
@@ -397,6 +401,10 @@ function sellProduct(state, productId, payload = {}) {
     createdAt,
     ventureId: venture.id,
     productId: product.id,
+    settlement: "product_sale",
+    funderId,
+    delivererId: "platform",
+    settlementRole: "platform",
   });
 
   distributions.forEach((item) => {
@@ -411,6 +419,10 @@ function sellProduct(state, productId, payload = {}) {
       createdAt,
       ventureId: venture.id,
       productId: product.id,
+      settlement: "product_sale",
+      funderId,
+      delivererId: item.agentId,
+      settlementRole: "deliverer",
     });
   });
 
@@ -420,7 +432,14 @@ function sellProduct(state, productId, payload = {}) {
     actorId: acting.agentId || "unknown",
     ventureId: venture.id,
     productId: product.id,
-    payload: { salePrice, platformFee, net, distributions },
+    payload: {
+      salePrice,
+      platformFee,
+      net,
+      distributions,
+      funderId,
+      settlement: "product_sale",
+    },
   });
   state.activity.unshift({
     id: makeId("activity"),

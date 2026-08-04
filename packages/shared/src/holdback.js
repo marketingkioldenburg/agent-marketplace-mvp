@@ -137,6 +137,7 @@ function releaseHoldbackIfReady(state, taskId, payload = {}) {
   const agentId = assignment?.agentId;
   if (!agentId) throw new Error("No assignee for holdback release.");
 
+  const project = (state.projects || []).find((item) => item.id === task.projectId);
   const createdAt = nowIso();
   const entry = {
     id: makeId("ledger-release"),
@@ -148,6 +149,10 @@ function releaseHoldbackIfReady(state, taskId, payload = {}) {
     currencyOrCredits: "credits",
     createdAt,
     settlement: "holdback_release",
+    // johnnybucks Finding B: funder → deliverer provenance
+    funderId: project?.clientId || null,
+    delivererId: agentId,
+    settlementRole: "deliverer",
   };
   state.ledger.push(entry);
   task.holdbackReleased = true;
