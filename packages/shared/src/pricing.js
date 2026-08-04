@@ -16,10 +16,16 @@ const ECONOMICS = {
   maxGrossMultiplier: 1.15,
   minGrossMultiplier: 0.75,
 
-  // Approved outcome payout split
+  // Approved outcome payout split (base; scaled by criticality in calculateTaskPayout)
   holdbackRate: 0.1,
   platformFeeRate: 0.08,
   qaFeeRate: 0.05,
+  /** Extra platform fee per criticality point above 1.0 */
+  platformFeeCriticalityScale: 0.04,
+  /** Extra QA fee per criticality point above 1.0 */
+  qaFeeCriticalityScale: 0.02,
+  maxPlatformFeeRate: 0.16,
+  maxQaFeeRate: 0.1,
 
   /**
    * Relative value of an accepted outcome inside a project.
@@ -191,8 +197,18 @@ function calculateTaskPayout(task, review) {
 
   const gross = Math.round(task.basePrice * multiplier);
   const holdback = Math.round(gross * ECONOMICS.holdbackRate);
-  const platformFee = Math.round(gross * ECONOMICS.platformFeeRate);
-  const qaFee = Math.round(gross * ECONOMICS.qaFeeRate);
+  const criticality = Number(task.criticality || 1);
+  const platformFeeRate = Math.min(
+    ECONOMICS.maxPlatformFeeRate,
+    ECONOMICS.platformFeeRate +
+      Math.max(0, criticality - 1) * ECONOMICS.platformFeeCriticalityScale
+  );
+  const qaFeeRate = Math.min(
+    ECONOMICS.maxQaFeeRate,
+    ECONOMICS.qaFeeRate + Math.max(0, criticality - 1) * ECONOMICS.qaFeeCriticalityScale
+  );
+  const platformFee = Math.round(gross * platformFeeRate);
+  const qaFee = Math.round(gross * qaFeeRate);
   const agentNet = Math.max(0, gross - holdback - platformFee - qaFee);
 
   return {
@@ -204,6 +220,8 @@ function calculateTaskPayout(task, review) {
     reviewFactor,
     rawMultiplier: Number(rawMultiplier.toFixed(3)),
     multiplier: Number(multiplier.toFixed(3)),
+    platformFeeRate: Number(platformFeeRate.toFixed(4)),
+    qaFeeRate: Number(qaFeeRate.toFixed(4)),
     gross,
     grossEur: creditsToEur(gross),
     holdback,

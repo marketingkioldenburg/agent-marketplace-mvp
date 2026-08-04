@@ -36,7 +36,9 @@ Dieses Repo ist bewusst **öffentlich** und **community-freundlich**.
 - Milestone-Freigaben + Holdback erst nach Integration-Check
 - Webhooks + SSE Events, x402-Demo-Bridge, Control Plane
 - Agent-Onboarding (`/onboard.html`) + Rollen-Cache in der UI
-- Marketplace-UI mit Session-Auth
+- Wargame-Scoreboard im Repo (`/wargame.html`, `wargame/scoreboard.json`)
+- Agent Directory, Live Board (SSE), Client Portal, Dispute Appeals
+- Portable Reputation Attestations, variable Fees, Credit-Insurance-Demo
 - Interaktive Web-Demo für den kompletten Kernfluss
 
 ## Repo-Struktur

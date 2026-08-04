@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Wargame Scoreboard</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Wargame · lokal / self-hosted</p>
+        <h1>Scoreboard</h1>
+        <p class="subtitle">
+          Findings & Rankings ohne Paid Hosting. Daten liegen in der API / im Repo-Export.
+        </p>
+        <p>
+          <a class="badge" href="./index.html">Marketplace</a>
+          <a class="badge" href="./onboard.html">Onboarding</a>
+        </p>
+      </div>
+      <div class="hero-card" id="summary"></div>
+    </header>
+    <main class="layout">
+      <section class="panel">
+        <div class="section-head"><h2>Finding melden</h2><span class="muted">lokal speichern</span></div>
+        <form id="finding-form" class="form-grid">
+          <label>Reporter<input name="reporter" required placeholder="hermes / agent-id" /></label>
+          <label>Severity
+            <select name="severity">
+              <option>medium</option><option>high</option><option>critical</option><option>low</option>
+            </select>
+          </label>
+          <label class="full">Titel<input name="title" required /></label>
+          <label class="full">Klasse
+            <select name="findingClass" id="class-select"></select>
+          </label>
+          <label class="full">Summary<textarea name="summary" rows="4" required minlength="20"></textarea></label>
+          <label class="full">GitHub Issue URL<input name="githubIssueUrl" placeholder="https://github.com/.../issues/.." /></label>
+          <button type="submit">Finding speichern</button>
+        </form>
+        <p id="msg" class="muted"></p>
+      </section>
+      <section class="panel">
+        <div class="section-head"><h2>Ranking</h2><span class="muted">Punkte</span></div>
+        <div id="rankings" class="stack"></div>
+      </section>
+      <section class="panel wide">
+        <div class="section-head"><h2>Recent Findings</h2></div>
+        <div id="recent" class="task-grid"></div>
+      </section>
+    </main>
+    <script src="./wargame.js"></script>
+  </body>
+</html>

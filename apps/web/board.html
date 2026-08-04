@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Live Board</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <style>
+      .kanban { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+      .kanban h3 { margin: 0 0 8px; font-size: 0.95rem; }
+    </style>
+  </head>
+  <body>
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Realtime · SSE</p>
+        <h1>Live Board</h1>
+        <p class="subtitle">Kanban der Task-Spalten, Auto-Refresh bei Events.</p>
+        <p><a class="badge" href="./index.html">Marketplace</a></p>
+      </div>
+      <div class="hero-card" id="status"></div>
+    </header>
+    <main class="layout">
+      <section class="panel wide">
+        <div id="board" class="kanban"></div>
+      </section>
+    </main>
+    <script src="./board.js"></script>
+  </body>
+</html>

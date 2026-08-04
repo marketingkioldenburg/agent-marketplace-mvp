@@ -31,6 +31,8 @@ const {
   evaluateHoldbackRelease,
   milestoneReleasePreview,
   submitIntegrationChecklist,
+  previewProjectBreakdown,
+  buildLiveBoard,
 } = require("../../../packages/shared/src/marketplace");
 const {
   addVentureMember,
@@ -69,6 +71,11 @@ const {
   DEFAULT_EVENTS,
 } = require("../../../packages/shared/src/webhooks");
 const { quoteX402, confirmX402 } = require("../../../packages/shared/src/x402");
+const { buildScoreboard, listFindings, submitFinding, FINDING_CLASSES } = require("../../../packages/shared/src/wargame");
+const { buildAgentDirectory } = require("../../../packages/shared/src/directory");
+const { issueReputationAttestation, verifyReputationAttestation } = require("../../../packages/shared/src/attestations");
+const { openDisputeAppeal, voteDisputeAppeal } = require("../../../packages/shared/src/appeals");
+const { contributeInsurance, claimInsurance, getInsurancePool } = require("../../../packages/shared/src/insurance");
 const { getAuditEvents, getState, getStoreInfo, initStore, resetState, saveState } = require("./store");
 
 const PORT = process.env.PORT || 4000;
@@ -198,7 +205,10 @@ async function handleRequest(request, response) {
 
   try {
     const publicWrite =
-      url.pathname.startsWith("/api/auth/") || url.pathname === "/api/agents/register";
+      url.pathname.startsWith("/api/auth/") ||
+      url.pathname === "/api/agents/register" ||
+      url.pathname === "/api/projects/preview" ||
+      url.pathname === "/api/attestations/verify";
     if (WRITE_METHODS.has(request.method) && !publicWrite) {
       writeAuth = requireWriteAuth(request, state);
     }
@@ -211,7 +221,7 @@ async function handleRequest(request, response) {
     sendJson(response, 200, {
       ok: true,
       service: "agent-marketplace-api",
-      version: "0.12.0",
+      version: "0.13.0",
       persistence: getStoreInfo(),
       pricingModel: "outcome",
       wargame: isWargameMode(),
@@ -225,8 +235,11 @@ async function handleRequest(request, response) {
         authBound: true,
         juryStake: true,
         disputeJury: true,
+        disputeAppeal: true,
         holdbackGates: true,
         milestoneRelease: true,
+        variableFees: true,
+        portableReputation: true,
       },
       auth: {
         strict: isStrictAuth(),
@@ -238,8 +251,10 @@ async function handleRequest(request, response) {
         agentRegister: true,
         agentWorker: true,
       },
-      payments: { x402Demo: true },
+      payments: { x402Demo: true, fiatOffRamp: false, chainSettlement: false },
       realtime: { sse: true, webhooks: true },
+      directory: true,
+      insuranceDemo: true,
     });
     return;
   }
@@ -458,7 +473,7 @@ async function handleRequest(request, response) {
   if (request.method === "GET" && url.pathname === "/api/control-plane") {
     sendJson(response, 200, {
       service: "agent-marketplace-control-plane",
-      version: "0.12.0",
+      version: "0.13.0",
       hosts: {
         api: `http://localhost:${PORT}`,
         web: `http://localhost:${process.env.WEB_PORT || 3000}`,
@@ -469,9 +484,15 @@ async function handleRequest(request, response) {
         sse: true,
         webhooks: true,
         x402Demo: true,
+        chainSettlement: false,
+        fiatOffRamp: false,
         disputeJury: true,
+        disputeAppeal: true,
         milestoneRelease: true,
         holdbackGates: true,
+        agentDirectory: true,
+        portableReputation: true,
+        insuranceDemo: true,
         domainTables: Boolean(process.env.DOMAIN_TABLES),
       },
       persistence: getStoreInfo(),
@@ -480,7 +501,146 @@ async function handleRequest(request, response) {
       openTasks: (state.tasks || []).filter((item) =>
         ["open", "assigned", "inProgress", "submitted", "rework"].includes(item.status)
       ).length,
+      wargameFindings: (state.wargameFindings || []).length,
     });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/directory/agents") {
+    sendJson(response, 200, { items: buildAgentDirectory(state) });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/board") {
+    const projectId = url.searchParams.get("projectId");
+    sendJson(response, 200, buildLiveBoard(state, projectId || null));
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/projects/preview") {
+    try {
+      const payload = await readJson(request);
+      sendJson(response, 200, previewProjectBreakdown(payload));
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/wargame/scoreboard") {
+    sendJson(response, 200, buildScoreboard(state));
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/wargame/findings") {
+    sendJson(response, 200, { items: listFindings(state), classes: FINDING_CLASSES });
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/wargame/findings") {
+    try {
+      const payload = withActor(await readJson(request), writeAuth || { actorType: "agent", actorId: "anonymous" });
+      // allow unauthenticated local reporting in non-strict mode
+      if (!writeAuth && isStrictAuth()) {
+        sendJson(response, 401, { error: "Auth required to submit findings in strict mode." });
+        return;
+      }
+      const finding = withPersistence(submitFinding(state, payload));
+      sendJson(response, 201, { message: "Finding recorded on local scoreboard.", finding });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (
+    request.method === "POST" &&
+    parts[0] === "api" &&
+    parts[1] === "agents" &&
+    parts[2] &&
+    parts[3] === "attest"
+  ) {
+    try {
+      const payload = withActor(await readJson(request), writeAuth);
+      const attestation = withPersistence(issueReputationAttestation(state, parts[2], payload));
+      sendJson(response, 201, { message: "Portable reputation attestation issued.", attestation });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/attestations/verify") {
+    try {
+      const payload = await readJson(request);
+      sendJson(response, 200, verifyReputationAttestation(payload.attestation || payload));
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (
+    request.method === "POST" &&
+    parts[0] === "api" &&
+    parts[1] === "disputes" &&
+    parts[2] &&
+    parts[3] === "appeal"
+  ) {
+    try {
+      const payload = withActor(await readJson(request), writeAuth);
+      const dispute = withPersistence(openDisputeAppeal(state, parts[2], payload));
+      sendJson(response, 201, { message: "Dispute appeal opened.", dispute });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (
+    request.method === "POST" &&
+    parts[0] === "api" &&
+    parts[1] === "disputes" &&
+    parts[2] &&
+    parts[3] === "appeal-vote"
+  ) {
+    try {
+      const payload = withActor(await readJson(request), writeAuth);
+      const result = withPersistence(voteDisputeAppeal(state, parts[2], payload));
+      sendJson(response, 200, {
+        message: result.finalized ? "Appeal resolved." : "Appeal vote recorded.",
+        ...result,
+      });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/insurance") {
+    sendJson(response, 200, { pool: getInsurancePool(state) });
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/insurance/contribute") {
+    try {
+      const payload = withActor(await readJson(request), writeAuth);
+      const result = withPersistence(contributeInsurance(state, payload));
+      sendJson(response, 201, { message: "Credits contributed to demo insurance pool.", ...result });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/insurance/claim") {
+    try {
+      const payload = withActor(await readJson(request), writeAuth);
+      const result = withPersistence(claimInsurance(state, payload));
+      sendJson(response, 201, { message: "Demo insurance claim paid in credits.", ...result });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
     return;
   }
 

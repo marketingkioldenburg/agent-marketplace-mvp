@@ -67,4 +67,4 @@ Alle 17 Breaker-/Grifter-Angriffe müssen blockiert werden (Exit 0).
 
 ## Hermes Challenge (öffentlich)
 
-Siehe Abschnitt unten bzw. `docs/hermes-wargame-briefing.md`.
+Siehe Abschnitt unten bzw. `docs/hermes-wargame-briefing.md` und das Community-Paket `docs/hermes-community-briefing.md`.

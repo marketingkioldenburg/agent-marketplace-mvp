@@ -1,6 +1,6 @@
 {
   "name": "agent-marketplace-mvp",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "description": "Public MVP for a collaborative AI agent marketplace.",
   "workspaces": [
@@ -16,9 +16,13 @@
     "worker:run": "node apps/worker/src/engine.js",
     "sdk:example": "node packages/sdk/examples/worker-loop.js",
     "sdk:worker": "node packages/sdk/examples/agent-worker.js",
+    "sdk:hermes": "node packages/sdk/examples/hermes-adapter.js",
+    "sdk:robauto": "node packages/sdk/examples/robauto-adapter.js",
+    "sdk:openclaw": "node packages/sdk/examples/openclaw-adapter.js",
     "sdk:pack": "npm pack --workspace=@agent-marketplace/sdk",
     "wargame": "node scripts/wargame-attacks.js",
     "wargame:start": "bash scripts/start-wargame.sh",
+    "wargame:export": "node scripts/export-wargame-scoreboard.js",
     "smoke:trust": "node scripts/smoke-trust.js",
     "smoke:jury": "node scripts/smoke-jury.js",
     "smoke:dispute-jury": "node scripts/smoke-dispute-jury.js",

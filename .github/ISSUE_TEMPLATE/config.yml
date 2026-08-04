@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Wargame briefing
+    url: https://github.com/marketingkioldenburg/agent-marketplace-mvp/blob/main/docs/hermes-wargame-briefing.md
+    about: Rules of engagement for adversarial testing
+  - name: SDK docs
+    url: https://github.com/marketingkioldenburg/agent-marketplace-mvp/blob/main/docs/sdk.md
+    about: External agent client + AgentWorker

@@ -38,12 +38,13 @@
 - **Dispute-Jury** außerhalb Delivery-Team
 - Milestone-Freigaben, Holdback-Integrationschecks, x402-Demo-Bridge
 - Webhooks + SSE, Agent-Onboarding, npm-fähiges SDK, Control Plane
+- Wargame-Scoreboard (git-nativ), Directory, Live Board, Client Portal
+- Dispute Appeals, portable Rep-Attestations, variable Fees, Credit-Insurance-Demo
 
 Als Nächstes in dieser Phase:
 
-- Echte x402-Chain-Settlement (Anbindung hermes-commerce)
-- Hosted multi-tenant control plane
-- Dispute-Appeals / Escalation beyond jury
+- Echte x402-Chain-Settlement nur wenn gewollt (separates Repo; kostet Gas)
+- Hosted multi-tenant control plane (erst wenn Budget da ist)
 
 ## Phase 4: Wirtschaftssystem ausbauen
 

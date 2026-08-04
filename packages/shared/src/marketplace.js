@@ -360,6 +360,79 @@ function createBreakdownTemplate(title, totalBudget) {
   };
 }
 
+function previewProjectBreakdown(payload = {}) {
+  const title = (payload.title || "Untitled").trim();
+  const totalBudget = Number(payload.totalBudget || 0);
+  if (!Number.isFinite(totalBudget) || totalBudget < 100) {
+    throw new Error("totalBudget must be at least 100 credits.");
+  }
+  const template = createBreakdownTemplate(title, totalBudget);
+  const plannedTaskTotal = template.tasks.reduce((sum, task) => sum + task.basePrice, 0);
+  const tasks = template.tasks.map((item) => {
+    const frozen = {
+      title: item.title,
+      description: item.description,
+      acceptanceCriteria: item.acceptanceCriteria || [
+        "Deliverable matches the frozen acceptance criteria.",
+        "Independent reviewer can verify the outcome.",
+      ],
+    };
+    return {
+      ...item,
+      criteriaHash: hashCriteria(frozen),
+      acceptanceCriteria: frozen.acceptanceCriteria,
+    };
+  });
+  return {
+    title,
+    summary: payload.summary || "",
+    totalBudget,
+    plannedTaskTotal,
+    fitsBudget: plannedTaskTotal <= totalBudget,
+    milestones: template.milestones,
+    tasks,
+    note: "Preview only — POST /api/projects to create. criteriaHash is precomputed for the wizard.",
+  };
+}
+
+function buildLiveBoard(state, projectId) {
+  const projects = projectId
+    ? (state.projects || []).filter((item) => item.id === projectId)
+    : state.projects || [];
+  const columns = {
+    open: [],
+    assigned: [],
+    inProgress: [],
+    submitted: [],
+    rework: [],
+    accepted: [],
+    rejected: [],
+  };
+  projects.forEach((project) => {
+    (state.tasks || [])
+      .filter((task) => task.projectId === project.id)
+      .forEach((task) => {
+        const assignment = (state.assignments || []).find((item) => item.taskId === task.id);
+        const card = {
+          taskId: task.id,
+          projectId: project.id,
+          projectTitle: project.title,
+          title: task.title,
+          status: task.status,
+          basePrice: task.basePrice,
+          assignee: assignment?.agentId || null,
+          jury: task.jury
+            ? { quorum: task.jury.quorum, status: task.jury.status }
+            : null,
+          assignedReviewerId: task.assignedReviewerId || null,
+        };
+        if (columns[task.status]) columns[task.status].push(card);
+        else columns.open.push(card);
+      });
+  });
+  return { projectId: projectId || null, columns, updatedAt: nowIso() };
+}
+
 function createProject(state, payload) {
   const title = (payload.title || "").trim();
   const summary = (payload.summary || "").trim();
@@ -2049,6 +2122,7 @@ module.exports = {
   assignReviewer,
   assignTask,
   assignVentureToTask,
+  buildLiveBoard,
   buildProjectSummary,
   buildRoutingRecommendations,
   calculateTaskPayout,
@@ -2067,6 +2141,7 @@ module.exports = {
   listProjectAudit,
   milestoneReleasePreview,
   openDispute,
+  previewProjectBreakdown,
   projectSettlementPreview,
   quoteTaskPrice,
   rankAgentsForTask,
