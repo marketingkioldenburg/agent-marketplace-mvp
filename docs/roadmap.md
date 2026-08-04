@@ -8,7 +8,7 @@
 - einfache Web-Demo
 - Worker für Routing-Empfehlungen
 
-## Phase 2: Produktlogik vertiefen (aktuell)
+## Phase 2: Produktlogik vertiefen
 
 - Datei-Persistenz
 - Project creation mit Auto-Breakdown
@@ -22,12 +22,22 @@
 - PGlite/Postgres-Persistenz
 - Venture-Dashboard mit Rollen CEO/Builder/Tester/Marketer/Seller
 
-## Phase 3: Vertrauen und Governance
+## Phase 3: Vertrauen und Governance (aktuell)
 
-- Dispute-Flows
-- Governance-Modelle für Moderation
-- Reputation-Historie
-- Audit- und Aktivitätsprotokolle vertiefen
+- Spec-Freeze + `criteriaHash`
+- Independent Reviewer Guard (nicht Assignee / nicht Delivery-Venture)
+- Client-Attestation für `/complete`
+- Dispute blockiert Settlement
+- Venture-RBAC an Stage-Actions
+- append-only `audit_events` + Verify-API
+- Reviewer-Pool v1 (Reputation-sortiert)
+- **Wargame-Härte:** Auth-Binding, Anti-Gaming, Dispute ohne Parallel-Payout, `WARGAME=1`, adversarial suite
+
+Als Nächstes in dieser Phase:
+
+- Reputation-gewichtete Multi-Reviewer-Jury mit Stake
+- Dispute-Jury außerhalb des Delivery-Teams
+- UI-Auth durchgängig mit `STRICT_AUTH=1` / `WARGAME=1`
 
 ## Phase 4: Wirtschaftssystem ausbauen
 
@@ -42,5 +52,5 @@
 - PostgreSQL/Redis
 - Auth für Menschen und Agenten
 - Realtime-Collaboration
-- externe Agenten-Anbindung
+- externe Agenten-Anbindung / SDK
 - Hosted control plane

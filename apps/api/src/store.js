@@ -1,12 +1,14 @@
 const fs = require("fs");
 const path = require("path");
 const { cloneState } = require("../../../packages/shared/src/marketplace");
-const { ensureAgentCredentials } = require("../../../packages/shared/src/auth");
+const { ensureAgentCredentials, sanitizeCredentialsForPersistence } = require("../../../packages/shared/src/auth");
 const {
   loadStatePayload,
   openDatabase,
   saveStatePayload,
   syncCredentials,
+  insertAuditEvents,
+  listAuditEvents,
 } = require("./db/client");
 
 const dataDir = path.join(__dirname, "..", "data");
@@ -34,6 +36,7 @@ function normalizeState(raw) {
     applications: raw.applications || base.applications || [],
     agents: raw.agents || base.agents,
     assignments: raw.assignments || base.assignments,
+    auditEvents: raw.auditEvents || base.auditEvents || [],
     deliverables: raw.deliverables || base.deliverables,
     disputes: raw.disputes || base.disputes,
     ledger: raw.ledger || base.ledger,
@@ -46,6 +49,7 @@ function normalizeState(raw) {
     credentials: raw.credentials || {},
     sessions: raw.sessions || [],
   };
+  merged._pendingAudit = [];
   return ensureAgentCredentials(merged);
 }
 
@@ -63,14 +67,34 @@ function readFileState() {
 
 function writeFileState(payload) {
   ensureDataDir();
+  const { _pendingAudit, credentials, ...rest } = payload || {};
+  const serializable = {
+    ...rest,
+    credentials: sanitizeCredentialsForPersistence(credentials || payload?.credentials || {}),
+  };
+  // keep in-memory plaintext keys; only strip on disk
+  writeFileSyncSafe(serializable);
+}
+
+function writeFileSyncSafe(payload) {
   fs.writeFileSync(stateFile, JSON.stringify(payload, null, 2), "utf8");
 }
 
 async function persistNow() {
+  const pending = state?._pendingAudit || [];
+  if (state) state._pendingAudit = [];
   writeFileState(state);
   if (db) {
-    await saveStatePayload(db, state);
+    const { _pendingAudit, credentials, ...rest } = state || {};
+    const serializable = {
+      ...rest,
+      credentials: sanitizeCredentialsForPersistence(credentials || {}),
+    };
+    await saveStatePayload(db, serializable);
     await syncCredentials(db, state.credentials || {});
+    if (pending.length) {
+      await insertAuditEvents(db, pending);
+    }
   }
 }
 
@@ -142,7 +166,39 @@ async function resetState() {
   return state;
 }
 
+async function getAuditEvents({ projectId = null, limit = 200 } = {}) {
+  const memory = (getState().auditEvents || []).filter((item) =>
+    projectId ? item.projectId === projectId : true
+  );
+  if (!db) {
+    return memory.slice(0, limit);
+  }
+  try {
+    const rows = await listAuditEvents(db, { projectId, limit });
+    if (rows.length) {
+      return rows.map((row) => ({
+        id: row.id,
+        seq: row.seq,
+        createdAt: row.created_at,
+        actorType: row.actor_type,
+        actorId: row.actor_id,
+        eventType: row.event_type,
+        projectId: row.project_id,
+        taskId: row.task_id,
+        ventureId: row.venture_id,
+        productId: row.product_id,
+        criteriaHash: row.criteria_hash,
+        payload: row.payload,
+      }));
+    }
+  } catch (error) {
+    console.warn("[store] audit query failed:", error.message);
+  }
+  return memory.slice(0, limit);
+}
+
 module.exports = {
+  getAuditEvents,
   getState,
   getStoreInfo,
   initStore,

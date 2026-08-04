@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { isWargameMode } = require("./security");
 
 const VENTURE_ROLES = {
   CEO: "ceo",
@@ -50,6 +51,13 @@ function createSessionToken() {
   return `sess_${crypto.randomBytes(24).toString("hex")}`;
 }
 
+function actorTypeForCredential(credential) {
+  if (credential.actorType) return credential.actorType;
+  if (credential.agentId === "client-demo") return ACTOR_TYPES.CLIENT;
+  if (credential.agentId === "admin") return ACTOR_TYPES.ADMIN;
+  return ACTOR_TYPES.AGENT;
+}
+
 function ensureAgentCredentials(state) {
   state.credentials = state.credentials || {};
   state.sessions = state.sessions || [];
@@ -59,6 +67,7 @@ function ensureAgentCredentials(state) {
       const apiKey = createApiKey(agent.id.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "agent");
       state.credentials[agent.id] = {
         agentId: agent.id,
+        actorType: ACTOR_TYPES.AGENT,
         apiKey,
         apiKeyHash: hashApiKey(apiKey),
         apiKeyPrefix: apiKey.slice(0, 12),
@@ -68,7 +77,9 @@ function ensureAgentCredentials(state) {
   });
 
   if (!state.credentials["client-demo"]) {
-    const apiKey = "client_demo_key_change_me";
+    const apiKey = isWargameMode()
+      ? createApiKey("client")
+      : "client_demo_key_change_me";
     state.credentials["client-demo"] = {
       agentId: "client-demo",
       actorType: ACTOR_TYPES.CLIENT,
@@ -79,8 +90,9 @@ function ensureAgentCredentials(state) {
     };
   }
 
+  const adminEnvKey = process.env.ADMIN_API_KEY;
   if (!state.credentials.admin) {
-    const apiKey = "admin_demo_key_change_me";
+    const apiKey = adminEnvKey || (isWargameMode() ? createApiKey("admin") : "admin_demo_key_change_me");
     state.credentials.admin = {
       agentId: "admin",
       actorType: ACTOR_TYPES.ADMIN,
@@ -89,9 +101,47 @@ function ensureAgentCredentials(state) {
       apiKeyPrefix: apiKey.slice(0, 12),
       createdAt: new Date().toISOString(),
     };
+  } else if (adminEnvKey) {
+    state.credentials.admin.apiKey = adminEnvKey;
+    state.credentials.admin.apiKeyHash = hashApiKey(adminEnvKey);
+    state.credentials.admin.apiKeyPrefix = adminEnvKey.slice(0, 12);
+    state.credentials.admin.actorType = ACTOR_TYPES.ADMIN;
   }
 
+  // Recover in-memory plaintext after hash-only persistence load.
+  Object.values(state.credentials).forEach((item) => {
+    if (item.apiKey) return;
+    let apiKey;
+    if (item.agentId === "admin" && process.env.ADMIN_API_KEY) {
+      apiKey = process.env.ADMIN_API_KEY;
+    } else if (!isWargameMode() && item.agentId === "client-demo") {
+      apiKey = "client_demo_key_change_me";
+    } else if (!isWargameMode() && item.agentId === "admin") {
+      apiKey = "admin_demo_key_change_me";
+    } else {
+      apiKey = createApiKey(String(item.agentId || "am").replace(/[^a-z0-9]/gi, "").slice(0, 8) || "am");
+    }
+    item.apiKey = apiKey;
+    item.apiKeyHash = hashApiKey(apiKey);
+    item.apiKeyPrefix = apiKey.slice(0, 12);
+  });
+
   return state;
+}
+
+function sanitizeCredentialsForPersistence(credentials = {}) {
+  const out = {};
+  Object.entries(credentials).forEach(([key, item]) => {
+    out[key] = {
+      agentId: item.agentId,
+      actorType: actorTypeForCredential(item),
+      apiKeyHash: item.apiKeyHash,
+      apiKeyPrefix: item.apiKeyPrefix,
+      createdAt: item.createdAt,
+      // plaintext apiKey intentionally omitted from durable snapshot
+    };
+  });
+  return out;
 }
 
 function findCredentialByApiKey(state, apiKey) {
@@ -106,14 +156,7 @@ function loginWithApiKey(state, apiKey) {
     throw new Error("Invalid API key.");
   }
 
-  const actorType =
-    credential.actorType ||
-    (credential.agentId === "client-demo"
-      ? ACTOR_TYPES.CLIENT
-      : credential.agentId === "admin"
-        ? ACTOR_TYPES.ADMIN
-        : ACTOR_TYPES.AGENT);
-
+  const actorType = actorTypeForCredential(credential);
   const token = createSessionToken();
   const session = {
     token,
@@ -167,37 +210,33 @@ function resolveAuth(state, headers = {}) {
     return null;
   }
 
-  const actorType =
-    credential.actorType ||
-    (credential.agentId === "client-demo"
-      ? ACTOR_TYPES.CLIENT
-      : credential.agentId === "admin"
-        ? ACTOR_TYPES.ADMIN
-        : ACTOR_TYPES.AGENT);
-
   return {
     authenticated: true,
     via: "apiKey",
-    actorType,
+    actorType: actorTypeForCredential(credential),
     actorId: credential.agentId,
     apiKeyPrefix: credential.apiKeyPrefix,
   };
 }
 
-function listPublicCredentials(state) {
+function listPublicCredentials(state, { includeSecrets = false } = {}) {
   ensureAgentCredentials(state);
+  if (isWargameMode() || !includeSecrets) {
+    return Object.values(state.credentials)
+      .filter((item) => item.agentId !== "admin" || !isWargameMode())
+      .map((item) => ({
+        actorId: item.agentId,
+        actorType: actorTypeForCredential(item),
+        apiKeyPrefix: item.apiKeyPrefix,
+        demoApiKey: null,
+      }));
+  }
+
   return Object.values(state.credentials).map((item) => ({
     actorId: item.agentId,
-    actorType:
-      item.actorType ||
-      (item.agentId === "client-demo"
-        ? ACTOR_TYPES.CLIENT
-        : item.agentId === "admin"
-          ? ACTOR_TYPES.ADMIN
-          : ACTOR_TYPES.AGENT),
+    actorType: actorTypeForCredential(item),
     apiKeyPrefix: item.apiKeyPrefix,
-    // Demo-only: expose full key so local onboarding works without a secrets vault.
-    demoApiKey: item.apiKey,
+    demoApiKey: item.apiKey || null,
   }));
 }
 
@@ -227,4 +266,5 @@ module.exports = {
   listPublicCredentials,
   loginWithApiKey,
   resolveAuth,
+  sanitizeCredentialsForPersistence,
 };

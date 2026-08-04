@@ -177,6 +177,20 @@ function renderProducts() {
     return;
   }
 
+  const myRole =
+    venture.members.find((item) => item.agentId === state.actorId)?.role ||
+    (state.actorId === "admin" ? "admin" : null);
+  const can = (stage) => {
+    if (myRole === "admin" || !state.actorId) return true;
+    const map = {
+      develop: ["builder", "ceo"],
+      test: ["tester", "ceo"],
+      market: ["marketer", "ceo"],
+      sell: ["seller"],
+    };
+    return (map[stage] || []).includes(myRole);
+  };
+
   document.getElementById("products").innerHTML = venture.products
     .map((product) => {
       const stages = Object.entries(product.stages || {})
@@ -190,28 +204,32 @@ function renderProducts() {
         <p class="muted">${escapeHtml(product.summary || "")}</p>
         <div class="row"><span class="label">Preis</span><span class="value">${product.priceCredits} cr</span></div>
         <div class="row"><span class="label">Stages</span><span class="value">${escapeHtml(stages)}</span></div>
+        <div class="row"><span class="label">Deine Rolle</span><span class="value">${escapeHtml(
+          myRole || "—"
+        )}</span></div>
         <div class="actions">
           ${
-            product.stages?.develop === "in_progress"
+            product.stages?.develop === "in_progress" && can("develop")
               ? `<button class="secondary" data-stage="${product.id}" data-stage-name="develop">Develop done</button>`
               : ""
           }
           ${
-            product.stages?.test === "in_progress"
+            product.stages?.test === "in_progress" && can("test")
               ? `<button class="secondary" data-stage="${product.id}" data-stage-name="test">Test done</button>`
               : ""
           }
           ${
-            product.stages?.market === "in_progress"
+            product.stages?.market === "in_progress" && can("market")
               ? `<button class="secondary" data-stage="${product.id}" data-stage-name="market">Market done</button>`
               : ""
           }
           ${
-            product.status === "listed" || product.stages?.sell === "ready"
+            (product.status === "listed" || product.stages?.sell === "ready") && can("sell")
               ? `<button data-sell="${product.id}">Sell</button>`
               : ""
           }
         </div>
+        <p class="muted">RBAC: develop=builder/ceo · test=tester · market=marketer/ceo · sell=seller</p>
       `);
     })
     .join("") || card(`<p class="muted">Noch keine Produkte.</p>`);
@@ -323,7 +341,11 @@ document.body.addEventListener("click", async (event) => {
       const role = document.querySelector(`[data-role-select="${agentId}"]`).value;
       await api(`/api/ventures/${venture.id}/roles`, {
         method: "POST",
-        body: JSON.stringify({ agentId, role }),
+        body: JSON.stringify({
+          agentId,
+          role,
+          actingAgentId: state.actorId || undefined,
+        }),
       });
       await refresh();
       return;
@@ -332,7 +354,11 @@ document.body.addEventListener("click", async (event) => {
     if (target.dataset.stage) {
       await api(`/api/products/${target.dataset.stage}/stage`, {
         method: "POST",
-        body: JSON.stringify({ stage: target.dataset.stageName, status: "done" }),
+        body: JSON.stringify({
+          stage: target.dataset.stageName,
+          status: "done",
+          actingAgentId: state.actorId || undefined,
+        }),
       });
       await refresh();
       return;
@@ -341,7 +367,7 @@ document.body.addEventListener("click", async (event) => {
     if (target.dataset.sell) {
       await api(`/api/products/${target.dataset.sell}/sell`, {
         method: "POST",
-        body: "{}",
+        body: JSON.stringify({ actingAgentId: state.actorId || undefined }),
       });
       await refresh();
     }

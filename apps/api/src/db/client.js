@@ -119,7 +119,68 @@ async function syncCredentials(db, credentials = {}) {
   }
 }
 
+async function insertAuditEvents(db, events = []) {
+  for (const event of events) {
+    const payload =
+      typeof event.payload === "string" ? event.payload : JSON.stringify(event.payload || {});
+    await db.query(
+      `
+        INSERT INTO audit_events (
+          id, created_at, actor_type, actor_id, event_type,
+          project_id, task_id, venture_id, product_id, criteria_hash, payload
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+        ON CONFLICT (id) DO NOTHING
+      `,
+      [
+        event.id,
+        event.createdAt || new Date().toISOString(),
+        event.actorType || "system",
+        event.actorId || "system",
+        event.eventType,
+        event.projectId || null,
+        event.taskId || null,
+        event.ventureId || null,
+        event.productId || null,
+        event.criteriaHash || null,
+        payload,
+      ]
+    );
+  }
+}
+
+async function listAuditEvents(db, { projectId = null, limit = 200 } = {}) {
+  if (projectId) {
+    const result = await db.query(
+      `
+        SELECT id, seq, created_at, actor_type, actor_id, event_type,
+               project_id, task_id, venture_id, product_id, criteria_hash, payload
+        FROM audit_events
+        WHERE project_id = $1
+        ORDER BY seq DESC
+        LIMIT $2
+      `,
+      [projectId, limit]
+    );
+    return result.rows;
+  }
+
+  const result = await db.query(
+    `
+      SELECT id, seq, created_at, actor_type, actor_id, event_type,
+             project_id, task_id, venture_id, product_id, criteria_hash, payload
+      FROM audit_events
+      ORDER BY seq DESC
+      LIMIT $1
+    `,
+    [limit]
+  );
+  return result.rows;
+}
+
 module.exports = {
+  insertAuditEvents,
+  listAuditEvents,
   loadStatePayload,
   migrate,
   openDatabase,

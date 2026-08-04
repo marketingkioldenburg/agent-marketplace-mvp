@@ -20,12 +20,24 @@ function loadLiveState() {
 function run() {
   const state = loadLiveState();
   const recommendations = buildRoutingRecommendations(state);
+  const { listIndependentReviewers } = require("../../../packages/shared/src/trust");
+
+  const reviewerPools = (state.tasks || [])
+    .filter((task) => ["submitted", "open", "assigned", "rework"].includes(task.status))
+    .map((task) => ({
+      taskId: task.id,
+      title: task.title,
+      status: task.status,
+      independentReviewers: listIndependentReviewers(state, task.id).slice(0, 3),
+    }));
 
   console.log("Agent Marketplace Worker");
   console.log("========================");
   console.log(`Loaded ${state.projects.length} projects and ${state.tasks.length} tasks.`);
   console.log("Routing recommendations:");
   console.log(JSON.stringify(recommendations, null, 2));
+  console.log("Independent reviewer pools:");
+  console.log(JSON.stringify(reviewerPools, null, 2));
 }
 
 if (require.main === module) {

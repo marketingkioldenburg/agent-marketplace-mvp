@@ -3,6 +3,7 @@ const { URL } = require("url");
 
 const {
   acceptApplication,
+  amendTaskSpec,
   applyToTask,
   assignTask,
   assignVentureToTask,
@@ -12,6 +13,8 @@ const {
   createTask,
   getProjectSnapshot,
   listAgentWorkloads,
+  listIndependentReviewers,
+  listProjectAudit,
   openDispute,
   projectSettlementPreview,
   quoteTaskPrice,
@@ -21,6 +24,8 @@ const {
   startTask,
   submitDeliverable,
   completeProject,
+  verifyProjectSettlement,
+  assignReviewer,
 } = require("../../../packages/shared/src/marketplace");
 const {
   addVentureMember,
@@ -41,12 +46,23 @@ const {
   listPublicCredentials,
   loginWithApiKey,
   resolveAuth,
+  ACTOR_TYPES,
 } = require("../../../packages/shared/src/auth");
+const { VENTURE_ACTION_PERMISSIONS } = require("../../../packages/shared/src/trust");
 const { REVIEW_DECISION } = require("../../../packages/shared/src/domain");
-const { getState, getStoreInfo, initStore, resetState, saveState } = require("./store");
+const {
+  createRateLimiter,
+  isStrictAuth,
+  isWargameMode,
+} = require("../../../packages/shared/src/security");
+const { getAuditEvents, getState, getStoreInfo, initStore, resetState, saveState } = require("./store");
 
 const PORT = process.env.PORT || 4000;
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const checkWriteRateLimit = createRateLimiter({
+  windowMs: isWargameMode() ? 10_000 : 5_000,
+  maxWrites: isWargameMode() ? 30 : 80,
+});
 
 function sendJson(response, statusCode, payload) {
   response.writeHead(statusCode, {
@@ -54,6 +70,7 @@ function sendJson(response, statusCode, payload) {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Api-Key",
+    "X-RateLimit-Policy": isWargameMode() ? "wargame-strict" : "demo",
   });
   response.end(JSON.stringify(payload, null, 2));
 }
@@ -88,24 +105,54 @@ function withPersistence(result) {
   return result;
 }
 
-function requireWriteAuth(request, state, { allowDemo = true } = {}) {
+function requireWriteAuth(request, state) {
   if (!WRITE_METHODS.has(request.method)) return null;
 
   const auth = resolveAuth(state, request.headers);
-  if (auth) return auth;
+  if (auth) {
+    checkWriteRateLimit(`${auth.actorType}:${auth.actorId}`);
+    return auth;
+  }
 
-  // Local demo convenience: allow unauthenticated writes unless STRICT_AUTH=1
-  if (allowDemo && process.env.STRICT_AUTH !== "1") {
+  // Local demo convenience: allow unauthenticated writes unless STRICT_AUTH/WARGAME
+  if (!isStrictAuth()) {
+    checkWriteRateLimit("demo:admin");
     return {
       authenticated: true,
       via: "demo",
-      actorType: "admin",
+      actorType: ACTOR_TYPES.ADMIN,
       actorId: "admin",
     };
   }
 
   assertRole(null);
   return null;
+}
+
+/** Auth is the only source of actor identity — body cannot escalate. */
+function withActor(payload = {}, auth = null) {
+  if (!auth) {
+    return { ...payload };
+  }
+  const bound = {
+    ...payload,
+    actorId: auth.actorId,
+    actorType: auth.actorType,
+    actingAgentId: auth.actorId,
+  };
+  // Only real admins may impersonate another actingAgentId explicitly.
+  if (
+    auth.actorType === ACTOR_TYPES.ADMIN &&
+    payload.actingAgentId &&
+    payload.actingAgentId !== auth.actorId
+  ) {
+    bound.actingAgentId = payload.actingAgentId;
+  }
+  return bound;
+}
+
+function statusFromError(error) {
+  return error.statusCode || 400;
 }
 
 async function handleRequest(request, response) {
@@ -117,10 +164,11 @@ async function handleRequest(request, response) {
   const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
   const state = getState();
   const parts = url.pathname.split("/").filter(Boolean);
+  let writeAuth = null;
 
   try {
     if (WRITE_METHODS.has(request.method) && !url.pathname.startsWith("/api/auth/")) {
-      requireWriteAuth(request, state);
+      writeAuth = requireWriteAuth(request, state);
     }
   } catch (error) {
     sendJson(response, error.statusCode || 401, { error: error.message });
@@ -131,11 +179,22 @@ async function handleRequest(request, response) {
     sendJson(response, 200, {
       ok: true,
       service: "agent-marketplace-api",
-      version: "0.7.0",
+      version: "0.9.0",
       persistence: getStoreInfo(),
       pricingModel: "outcome",
+      wargame: isWargameMode(),
+      trustLayer: {
+        independentReview: true,
+        specFreeze: true,
+        completionAttestation: true,
+        auditEvents: true,
+        ventureRbac: true,
+        antiGaming: true,
+        authBound: true,
+      },
       auth: {
-        strict: process.env.STRICT_AUTH === "1",
+        strict: isStrictAuth(),
+        wargame: isWargameMode(),
         modes: ["apiKey", "session"],
       },
     });
@@ -143,8 +202,15 @@ async function handleRequest(request, response) {
   }
 
   if (request.method === "GET" && url.pathname === "/api/auth/demo-keys") {
+    if (isWargameMode()) {
+      sendJson(response, 404, {
+        error: "Demo keys are disabled in WARGAME mode.",
+        items: [],
+      });
+      return;
+    }
     sendJson(response, 200, {
-      items: listPublicCredentials(state),
+      items: listPublicCredentials(state, { includeSecrets: true }),
       note: "Demo keys are exposed for local onboarding only.",
     });
     return;
@@ -180,7 +246,10 @@ async function handleRequest(request, response) {
   }
 
   if (request.method === "GET" && url.pathname === "/api/roles/venture") {
-    sendJson(response, 200, { roles: VENTURE_ROLE_META });
+    sendJson(response, 200, {
+      roles: VENTURE_ROLE_META,
+      permissions: VENTURE_ACTION_PERMISSIONS,
+    });
     return;
   }
 
@@ -201,11 +270,11 @@ async function handleRequest(request, response) {
 
   if (request.method === "POST" && url.pathname === "/api/disputes") {
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
       const dispute = withPersistence(openDispute(state, payload));
       sendJson(response, 201, { message: "Dispute opened.", dispute });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }
@@ -218,11 +287,11 @@ async function handleRequest(request, response) {
     parts[3] === "resolve"
   ) {
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
       const dispute = withPersistence(resolveDispute(state, parts[2], payload));
       sendJson(response, 200, { message: "Dispute resolved.", dispute });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }
@@ -255,11 +324,11 @@ async function handleRequest(request, response) {
 
   if (request.method === "POST" && url.pathname === "/api/ventures") {
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
       const venture = withPersistence(createVenture(state, payload));
       sendJson(response, 201, { message: "Venture founded.", venture });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }
@@ -282,11 +351,11 @@ async function handleRequest(request, response) {
     parts[3] === "members"
   ) {
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
       const venture = withPersistence(addVentureMember(state, parts[2], payload));
       sendJson(response, 201, { message: "Member added.", venture });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }
@@ -299,11 +368,11 @@ async function handleRequest(request, response) {
     parts[3] === "roles"
   ) {
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
       const venture = withPersistence(updateVentureMemberRole(state, parts[2], payload));
       sendJson(response, 200, { message: "Role updated.", venture });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }
@@ -317,11 +386,11 @@ async function handleRequest(request, response) {
     !parts[4]
   ) {
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
       const product = withPersistence(createVentureProduct(state, parts[2], payload));
       sendJson(response, 201, { message: "Product created inside venture.", product });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }
@@ -334,13 +403,13 @@ async function handleRequest(request, response) {
     parts[3] === "stage"
   ) {
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
       const product = withPersistence(
-        advanceProductStage(state, parts[2], payload.stage, payload.status || "done")
+        advanceProductStage(state, parts[2], payload.stage, payload.status || "done", payload)
       );
       sendJson(response, 200, { message: "Product stage updated.", product });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }
@@ -353,11 +422,11 @@ async function handleRequest(request, response) {
     parts[3] === "sell"
   ) {
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
       const result = withPersistence(sellProduct(state, parts[2], payload));
       sendJson(response, 200, { message: "Product sold and revenue distributed.", ...result });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }
@@ -425,14 +494,46 @@ async function handleRequest(request, response) {
     parts[3] === "complete"
   ) {
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
       const result = withPersistence(completeProject(state, parts[2], payload));
       sendJson(response, 200, {
         message: "Project completed and escrow settled.",
         ...result,
       });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
+    return;
+  }
+
+  if (
+    request.method === "GET" &&
+    parts[0] === "api" &&
+    parts[1] === "projects" &&
+    parts[2] &&
+    parts[3] === "audit"
+  ) {
+    const memory = listProjectAudit(state, parts[2]);
+    const persisted = await getAuditEvents({ projectId: parts[2], limit: 200 });
+    sendJson(response, 200, {
+      projectId: parts[2],
+      items: persisted.length ? persisted : memory,
+      source: persisted.length ? "audit_events" : "memory",
+    });
+    return;
+  }
+
+  if (
+    request.method === "GET" &&
+    parts[0] === "api" &&
+    parts[1] === "settlements" &&
+    parts[2] &&
+    parts[3] === "verify"
+  ) {
+    try {
+      sendJson(response, 200, verifyProjectSettlement(state, parts[2]));
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }
@@ -456,11 +557,11 @@ async function handleRequest(request, response) {
     parts[3] === "tasks"
   ) {
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
       const task = withPersistence(createTask(state, parts[2], payload));
       sendJson(response, 201, { message: "Task created.", task });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }
@@ -476,12 +577,21 @@ async function handleRequest(request, response) {
   }
 
   if (request.method === "POST" && url.pathname === "/api/reset") {
-    const reset = withPersistence(await resetState());
-    sendJson(response, 200, {
-      message: "State reset to seed data.",
-      projectCount: reset.projects.length,
-      persistence: getStoreInfo(),
-    });
+    if (isWargameMode()) {
+      sendJson(response, 403, { error: "State reset is disabled in WARGAME mode." });
+      return;
+    }
+    try {
+      assertRole(writeAuth, [ACTOR_TYPES.ADMIN]);
+      const reset = withPersistence(await resetState());
+      sendJson(response, 200, {
+        message: "State reset to seed data.",
+        projectCount: reset.projects.length,
+        persistence: getStoreInfo(),
+      });
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
     return;
   }
 
@@ -490,7 +600,7 @@ async function handleRequest(request, response) {
     const action = parts[3];
 
     try {
-      const payload = await readJson(request);
+      const payload = withActor(await readJson(request), writeAuth);
 
       if (request.method === "POST" && action === "assign") {
         const result = withPersistence(assignTask(state, taskId, payload));
@@ -511,7 +621,7 @@ async function handleRequest(request, response) {
       }
 
       if (request.method === "POST" && action === "start") {
-        const task = withPersistence(startTask(state, taskId));
+        const task = withPersistence(startTask(state, taskId, payload));
         sendJson(response, 200, { message: "Task started.", task });
         return;
       }
@@ -528,6 +638,12 @@ async function handleRequest(request, response) {
         return;
       }
 
+      if (request.method === "POST" && action === "assign-reviewer") {
+        const task = withPersistence(assignReviewer(state, taskId, payload));
+        sendJson(response, 200, { message: "Independent reviewer assigned.", task });
+        return;
+      }
+
       if (request.method === "POST" && action === "review") {
         if (!Object.values(REVIEW_DECISION).includes(payload.decision)) {
           sendJson(response, 400, { error: "Invalid review decision." });
@@ -538,13 +654,27 @@ async function handleRequest(request, response) {
         return;
       }
 
+      if (request.method === "POST" && action === "amend-spec") {
+        const task = withPersistence(amendTaskSpec(state, taskId, payload));
+        sendJson(response, 200, { message: "Spec amended. Prior approvals marked stale.", task });
+        return;
+      }
+
+      if (request.method === "GET" && action === "reviewers") {
+        sendJson(response, 200, {
+          taskId,
+          items: listIndependentReviewers(state, taskId),
+        });
+        return;
+      }
+
       if (request.method === "POST" && action === "release-holdback") {
         const result = withPersistence(releaseHoldback(state, taskId));
         sendJson(response, 200, { message: "Holdback released.", ...result });
         return;
       }
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
       return;
     }
   }
@@ -557,13 +687,15 @@ async function handleRequest(request, response) {
     parts[3] === "accept"
   ) {
     try {
-      const result = withPersistence(acceptApplication(state, parts[2]));
+      const result = withPersistence(
+        acceptApplication(state, parts[2], withActor(await readJson(request), writeAuth))
+      );
       sendJson(response, 200, {
         message: "Application accepted and task assigned.",
         ...result,
       });
     } catch (error) {
-      sendJson(response, 400, { error: error.message });
+      sendJson(response, statusFromError(error), { error: error.message });
     }
     return;
   }

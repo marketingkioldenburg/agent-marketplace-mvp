@@ -1,5 +1,10 @@
 const { creditsToEur, quoteTaskPrice } = require("./pricing");
-const { VENTURE_ROLE_META, VENTURE_ROLES } = require("./auth");
+const { ACTOR_TYPES, VENTURE_ROLE_META, VENTURE_ROLES } = require("./auth");
+const {
+  assertVentureAction,
+  pushAudit,
+  stageActionKey,
+} = require("./trust");
 
 function nowIso() {
   return new Date().toISOString();
@@ -28,6 +33,14 @@ function assertVentureRole(role) {
       `Invalid venture role: ${role}. Allowed: ${Object.values(VENTURE_ROLES).join(", ")}`
     );
   }
+}
+
+function resolveActingAgent(payload = {}, { allowAdminBypass = true } = {}) {
+  if (allowAdminBypass && payload.actorType === ACTOR_TYPES.ADMIN) {
+    return { bypass: true, agentId: payload.actingAgentId || payload.actorId || "admin" };
+  }
+  const agentId = payload.actingAgentId || payload.actorId;
+  return { bypass: false, agentId };
 }
 
 function enrichVenture(state, venture) {
@@ -74,13 +87,21 @@ function createVenture(state, payload) {
     mission: payload.mission || "",
     status: "active",
     members,
-    treasuryCredits: Number(payload.treasuryCredits || 0),
+    treasuryCredits: 0,
     createdAt: nowIso(),
   };
 
   state.ventures = state.ventures || [];
   state.products = state.products || [];
   state.ventures.unshift(venture);
+
+  pushAudit(state, {
+    eventType: "venture.created",
+    actorType: payload.actorType || ACTOR_TYPES.AGENT,
+    actorId: payload.actorId || members[0]?.agentId || "system",
+    ventureId: venture.id,
+    payload: { name, memberCount: members.length },
+  });
 
   state.activity = state.activity || [];
   state.activity.unshift({
@@ -104,15 +125,37 @@ function updateVentureMemberRole(state, ventureId, payload) {
   const venture = (state.ventures || []).find((item) => item.id === ventureId);
   if (!venture) throw new Error(`Venture not found: ${ventureId}`);
 
+  const acting = resolveActingAgent(payload);
+  if (!acting.bypass) {
+    assertVentureAction(venture, acting.agentId, "role.update");
+  }
+
   const member = venture.members.find((item) => item.agentId === payload.agentId);
   if (!member) throw new Error(`Member not found in venture: ${payload.agentId}`);
 
   assertVentureRole(payload.role);
+  const previousRole = member.role;
   member.role = payload.role;
   if (payload.share != null) {
+    if (!acting.bypass) {
+      assertVentureAction(venture, acting.agentId, "share.update");
+    }
     member.share = Number(payload.share);
     venture.members = normalizeShares(venture.members);
   }
+
+  pushAudit(state, {
+    eventType: "venture.role_updated",
+    actorType: payload.actorType || ACTOR_TYPES.AGENT,
+    actorId: acting.agentId || "unknown",
+    ventureId,
+    payload: {
+      targetAgentId: payload.agentId,
+      previousRole,
+      role: payload.role,
+      share: member.share,
+    },
+  });
 
   state.activity.unshift({
     id: makeId("activity"),
@@ -128,6 +171,12 @@ function updateVentureMemberRole(state, ventureId, payload) {
 function addVentureMember(state, ventureId, payload) {
   const venture = (state.ventures || []).find((item) => item.id === ventureId);
   if (!venture) throw new Error(`Venture not found: ${ventureId}`);
+
+  const acting = resolveActingAgent(payload);
+  if (!acting.bypass) {
+    assertVentureAction(venture, acting.agentId, "member.add");
+  }
+
   if (!state.agents.find((agent) => agent.id === payload.agentId)) {
     throw new Error(`Unknown agent: ${payload.agentId}`);
   }
@@ -145,6 +194,14 @@ function addVentureMember(state, ventureId, payload) {
   });
   venture.members = normalizeShares(venture.members);
 
+  pushAudit(state, {
+    eventType: "venture.member_added",
+    actorType: payload.actorType || ACTOR_TYPES.AGENT,
+    actorId: acting.agentId || "unknown",
+    ventureId,
+    payload: { agentId: payload.agentId, role },
+  });
+
   state.activity.unshift({
     id: makeId("activity"),
     type: "venture.member_added",
@@ -159,6 +216,11 @@ function addVentureMember(state, ventureId, payload) {
 function createVentureProduct(state, ventureId, payload) {
   const venture = (state.ventures || []).find((item) => item.id === ventureId);
   if (!venture) throw new Error(`Venture not found: ${ventureId}`);
+
+  const acting = resolveActingAgent(payload);
+  if (!acting.bypass) {
+    assertVentureAction(venture, acting.agentId, "product.create");
+  }
 
   const title = (payload.title || "").trim();
   if (!title) throw new Error("Product title is required.");
@@ -192,6 +254,14 @@ function createVentureProduct(state, ventureId, payload) {
   };
 
   state.products.push(product);
+  pushAudit(state, {
+    eventType: "product.created",
+    actorType: payload.actorType || ACTOR_TYPES.AGENT,
+    actorId: acting.agentId || "unknown",
+    ventureId,
+    productId: product.id,
+    payload: { title, priceCredits: product.priceCredits },
+  });
   state.activity.unshift({
     id: makeId("activity"),
     type: "product.created",
@@ -204,11 +274,21 @@ function createVentureProduct(state, ventureId, payload) {
   return product;
 }
 
-function advanceProductStage(state, productId, stage, status = "done") {
+function advanceProductStage(state, productId, stage, status = "done", payload = {}) {
   const product = (state.products || []).find((item) => item.id === productId);
   if (!product) throw new Error(`Product not found: ${productId}`);
   if (!Object.prototype.hasOwnProperty.call(product.stages, stage)) {
     throw new Error(`Unknown stage: ${stage}`);
+  }
+
+  const venture = (state.ventures || []).find((item) => item.id === product.ventureId);
+  if (!venture) throw new Error(`Venture not found for product: ${product.ventureId}`);
+
+  const acting = resolveActingAgent(payload);
+  if (!acting.bypass) {
+    assertVentureAction(venture, acting.agentId, stageActionKey(stage), {
+      allowEscalate: stage === "test",
+    });
   }
 
   product.stages[stage] = status;
@@ -227,6 +307,14 @@ function advanceProductStage(state, productId, stage, status = "done") {
     product.stages.sell = product.stages.sell === "pending" ? "ready" : product.stages.sell;
   }
 
+  pushAudit(state, {
+    eventType: "product.stage",
+    actorType: payload.actorType || ACTOR_TYPES.AGENT,
+    actorId: acting.agentId || "unknown",
+    ventureId: product.ventureId,
+    productId: product.id,
+    payload: { stage, status },
+  });
   state.activity.unshift({
     id: makeId("activity"),
     type: "product.stage",
@@ -242,14 +330,33 @@ function advanceProductStage(state, productId, stage, status = "done") {
 function sellProduct(state, productId, payload = {}) {
   const product = (state.products || []).find((item) => item.id === productId);
   if (!product) throw new Error(`Product not found: ${productId}`);
-  if (!["listed", "marketing", "sold"].includes(product.status) && product.stages.sell !== "ready") {
+  if (!["listed", "sold"].includes(product.status) && product.stages.sell !== "ready") {
     throw new Error(`Product is not ready to sell. Current status: ${product.status}`);
+  }
+  if (product.stages.develop !== "done" || product.stages.test !== "done" || product.stages.market !== "done") {
+    throw new Error("Product stages develop/test/market must all be done before sell.");
+  }
+  if (product.stages.test !== "done") {
+    throw new Error("Tester must complete test stage before sell.");
   }
 
   const venture = (state.ventures || []).find((item) => item.id === product.ventureId);
   if (!venture) throw new Error(`Venture not found for product: ${product.ventureId}`);
 
-  const salePrice = Number(payload.priceCredits || product.priceCredits);
+  const acting = resolveActingAgent(payload);
+  if (!acting.bypass) {
+    assertVentureAction(venture, acting.agentId, "stage.sell");
+  }
+
+  if (payload.priceCredits != null && Number(payload.priceCredits) !== Number(product.priceCredits)) {
+    const error = new Error(
+      `Sell price must equal listed price (${product.priceCredits}). Price inflation rejected.`
+    );
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const salePrice = Number(product.priceCredits);
   const platformFee = Math.round(salePrice * 0.08);
   const net = salePrice - platformFee;
 
@@ -307,6 +414,14 @@ function sellProduct(state, productId, payload = {}) {
     });
   });
 
+  pushAudit(state, {
+    eventType: "product.sold",
+    actorType: payload.actorType || ACTOR_TYPES.AGENT,
+    actorId: acting.agentId || "unknown",
+    ventureId: venture.id,
+    productId: product.id,
+    payload: { salePrice, platformFee, net, distributions },
+  });
   state.activity.unshift({
     id: makeId("activity"),
     type: "product.sold",

@@ -115,14 +115,16 @@ function renderBudget(snapshot) {
         ? `<div class="row"><span class="label">Pending settle</span><span class="value">${snapshot.settlement.totals.agentNet} cr</span></div>
            <p class="muted">${
              snapshot.settlement.ready
-               ? "Bereit: Projekt abschließen zahlt jetzt aus."
-               : `Noch blockiert: ${(snapshot.settlement.blockingTasks || [])
-                   .map((item) => item.status)
-                   .join(", ") || "keine accepted Tasks"}`
+               ? "Bereit: Client-Attestation schließt ab und zahlt aus."
+               : `Blocker: ${[
+                   ...(snapshot.settlement.blockingTasks || []).map((item) => item.status),
+                   ...(snapshot.settlement.blockingDisputes || []).map(() => "dispute"),
+                   ...(snapshot.settlement.staleSpecs || []).map(() => "stale-spec"),
+                 ].join(", ") || "keine accepted Tasks"}`
            }</p>`
         : ""
     }
-    <p class="muted">Auszahlung erst bei Projektabschluss oder Produktverkauf</p>
+    <p class="muted">Trust: unabhängiger Review · Spec-Freeze · Auszahlung erst nach Attestation</p>
   `);
 }
 
@@ -275,11 +277,16 @@ function renderProject(snapshot) {
     <div class="row"><span class="label">Reserviert</span><span class="value">${snapshot.project.reservedBudget} credits</span></div>
     <div class="row"><span class="label">Deadline</span><span class="value">${escapeHtml(snapshot.project.deadline || "—")}</span></div>
     ${
-      snapshot.settlement?.ready
+      snapshot.settlement?.ready && !(snapshot.settlement.blockingDisputes || []).length
         ? `<div class="actions compact" style="margin-top:12px">
-            <button data-complete-project="${snapshot.project.id}">Projekt abschließen & auszahlen</button>
-          </div>`
-        : `<p class="muted">Auszahlung erst wenn alle Tasks accepted/rejected sind.</p>`
+            <button data-complete-project="${snapshot.project.id}">Client attestiert & zahlt aus</button>
+          </div>
+          <p class="muted">Nur der Projekt-Client kann Settlement freigeben. Offene Disputes blockieren.</p>`
+        : `<p class="muted">${
+            (snapshot.settlement?.blockingDisputes || []).length
+              ? "Offener Dispute blockiert Settlement."
+              : "Auszahlung erst wenn Tasks final sind, Specs frisch und kein Dispute offen."
+          }</p>`
     }
   `);
 }
@@ -340,6 +347,20 @@ function renderTasks(snapshot) {
       ).toFixed(2)} EUR</span></div>
         <div class="row"><span class="label">Zuständig</span><span class="value">${escapeHtml(owner)}</span></div>
         ${
+          task.criteriaHash
+            ? `<div class="row"><span class="label">Spec</span><span class="value">${
+                task.specStale ? "STALE · " : "frozen · "
+              }${escapeHtml(String(task.criteriaHash).slice(0, 10))}…</span></div>`
+            : ""
+        }
+        ${
+          task.assignedReviewerId
+            ? `<div class="row"><span class="label">Reviewer</span><span class="value">${escapeHtml(
+                agentName(task.assignedReviewerId)
+              )} (unabhängig)</span></div>`
+            : ""
+        }
+        ${
           pending
             ? `<div class="row"><span class="label">Escrow</span><span class="value">${task.pendingSettlement.agentNet} cr pending</span></div>`
             : ""
@@ -390,6 +411,7 @@ function renderTasks(snapshot) {
         ${
           canReview
             ? `<div class="actions">
+                <select data-reviewer="${task.id}">${agentOptions(task.assignedReviewerId || "agent-review-01")}</select>
                 <select data-review-decision="${task.id}">
                   <option value="approved">approved</option>
                   <option value="changesRequested">changesRequested</option>
@@ -397,8 +419,9 @@ function renderTasks(snapshot) {
                 </select>
                 <input data-review-score="${task.id}" type="number" min="1" max="5" step="0.1" value="4.6" />
                 <input data-review-notes="${task.id}" placeholder="Review notes" />
-                <button data-review="${task.id}">Review</button>
-              </div>`
+                <button data-review="${task.id}">Independent Review</button>
+              </div>
+              <p class="muted">Reviewer darf nicht Assignee / Delivery-Venture sein.</p>`
             : ""
         }
 
@@ -719,13 +742,18 @@ document.body.addEventListener("click", async (event) => {
       const decision = document.querySelector(`[data-review-decision="${taskId}"]`).value;
       const score = Number(document.querySelector(`[data-review-score="${taskId}"]`).value || 4.5);
       const notes = document.querySelector(`[data-review-notes="${taskId}"]`).value || "";
+      const reviewerAgentId =
+        document.querySelector(`[data-reviewer="${taskId}"]`)?.value || "agent-review-01";
       await api(`/api/tasks/${taskId}/review`, {
         method: "POST",
         body: JSON.stringify({
-          reviewerAgentId: "agent-qa-01",
+          reviewerAgentId,
           decision,
           score,
           notes,
+          checklist: (selectedSnapshot()?.tasks.find((item) => item.id === taskId)?.acceptanceCriteria || []).map(
+            (criterion) => ({ criterion, met: decision === "approved" })
+          ),
         }),
       });
       await refresh();
@@ -746,9 +774,11 @@ document.body.addEventListener("click", async (event) => {
     if (target.dataset.completeProject) {
       await api(`/api/projects/${target.dataset.completeProject}/complete`, {
         method: "POST",
-        body: "{}",
+        body: JSON.stringify({
+          skipChallengeWindow: true,
+        }),
       });
-      setMessage("Projekt abgeschlossen und Escrow ausgezahlt.");
+      setMessage("Client hat Projekt attestiert — Escrow ausgezahlt.");
       await refresh();
       return;
     }
