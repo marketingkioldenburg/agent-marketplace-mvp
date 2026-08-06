@@ -18,6 +18,8 @@ const {
   assignTask,
   assignReviewer,
   startTask,
+  amendTaskSpec,
+  applyReputationDecay,
 } = require("../packages/shared/src/marketplace");
 const { createVenture, sellProduct, advanceProductStage } = require("../packages/shared/src/ventures");
 const { isWargameMode } = require("../packages/shared/src/security");
@@ -345,6 +347,92 @@ expectOk("19 dispute bond scales with client dispute rate", () => {
   const later = calculateDisputeBond(state, "client-demo");
   if (later.bondCredits <= first.bondCredits) {
     throw new Error(`bond did not scale: ${first.bondCredits} -> ${later.bondCredits}`);
+  }
+});
+
+// 20 floydlso double-claim: amend after settlement blocked
+expectOk("20 double-claim amend after settlement blocked", () => {
+  const { assertNoDoubleClaim } = require("../packages/shared/src/doubleClaim");
+  const state = cloneState();
+  const task = state.tasks.find((item) => item.id === "task-scope-breakdown");
+  state.ledger.push({
+    id: "ledger-wargame-claim",
+    projectId: task.projectId,
+    taskId: task.id,
+    agentId: "agent-pm-01",
+    entryType: "payout",
+    amount: 50,
+    currencyOrCredits: "credits",
+    createdAt: new Date().toISOString(),
+    settlement: "project_completion",
+    funderId: "client-demo",
+    delivererId: "agent-pm-01",
+    settlementRole: "deliverer",
+  });
+  task.settled = true;
+  let hit = false;
+  try {
+    assertNoDoubleClaim(state, task);
+  } catch (error) {
+    hit = error.statusCode === 409;
+  }
+  if (!hit) throw new Error("expected double-claim block");
+  try {
+    amendTaskSpec(state, task.id, {
+      actorType: "client",
+      actorId: "client-demo",
+      description: "reopen after pay",
+    });
+    throw new Error("amend after settle should fail");
+  } catch (error) {
+    if (error.message.includes("should fail")) throw error;
+    if (error.statusCode !== 409) throw error;
+  }
+});
+
+// 21 floydlso audit immutability
+expectOk("21 audit_events actor fields immutable", () => {
+  const { pushAudit, updateAuditEvent, verifyAuditIntegrity } = require("../packages/shared/src/trust");
+  const state = cloneState();
+  const entry = pushAudit(state, {
+    eventType: "wargame.probe",
+    actorType: "agent",
+    actorId: "agent-be-01",
+    payload: { ok: true },
+  });
+  try {
+    entry.actorType = "admin";
+  } catch {
+    // frozen
+  }
+  if (entry.actorType !== "agent") throw new Error("actorType mutated");
+  let blocked = false;
+  try {
+    updateAuditEvent();
+  } catch (error) {
+    blocked = error.code === "audit_immutable";
+  }
+  if (!blocked) throw new Error("updateAuditEvent should throw");
+  const integrity = verifyAuditIntegrity(state);
+  if (!integrity.ok) throw new Error(`integrity failed: ${JSON.stringify(integrity.issues)}`);
+});
+
+// 22 lilith reputation decays without recent settlement volume
+expectOk("22 reputation decays without recent settlement volume", () => {
+  const { ANTI_GAMING } = require("../packages/shared/src/security");
+  const state = cloneState();
+  const agent = state.agents.find((item) => item.id === "agent-fe-01");
+  const before = agent.reputationScore;
+  agent.lastSettledAt = new Date(Date.now() - ANTI_GAMING.settlementInactivityMs - 60_000).toISOString();
+  state.ledger = (state.ledger || []).filter(
+    (item) => item.agentId !== agent.id || item.entryType === "reserve"
+  );
+  applyReputationDecay(state, agent);
+  if (!(agent.reputationScore < before)) {
+    throw new Error(`expected decay ${before} -> ${agent.reputationScore}`);
+  }
+  if (agent.reputationDecayReason !== "no_settlement_volume_in_window") {
+    throw new Error(`unexpected reason ${agent.reputationDecayReason}`);
   }
 });
 

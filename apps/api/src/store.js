@@ -51,7 +51,14 @@ function normalizeState(raw) {
     sessions: raw.sessions || [],
   };
   merged._pendingAudit = [];
-  return ensureAgentCredentials(merged);
+  const sealed = ensureAgentCredentials(merged);
+  try {
+    const { sealAuditEvents } = require("../../../packages/shared/src/trust");
+    sealAuditEvents(sealed);
+  } catch {
+    // trust module optional during early boot
+  }
+  return sealed;
 }
 
 function readFileState() {

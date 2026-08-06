@@ -19,6 +19,7 @@ const {
   assertIndependentReviewer,
   assertReviewerAssignment,
   countApprovedIndependentReviews,
+  deleteAuditEvent,
   freezeTaskSpec,
   hashCriteria,
   listIndependentReviewers,
@@ -26,9 +27,20 @@ const {
   pickIndependentReviewer,
   pushAudit,
   requiresDualReview,
+  sealAuditEvents,
+  updateAuditEvent,
+  verifyAuditIntegrity,
   verifyProjectSettlement,
 } = require("./trust");
 const { ANTI_GAMING, challengeWindowMs, calculateDisputeBond, reputationCapFromSettledVolume } = require("./security");
+const { assertNoDoubleClaim, detectDoubleClaims, existingSettlementClaims } = require("./doubleClaim");
+const { buildReviewerStats } = require("./reviewerStats");
+const {
+  buildAgentEarningsReport,
+  buildSettlementProvenanceReport,
+  isSettlementEarned,
+  recentSettlementVolumeCredits,
+} = require("./reporting");
 const {
   assignJury,
   assertJuryReviewer,
@@ -49,6 +61,7 @@ const crypto = require("crypto");
 function cloneState() {
   const state = ensureAgentCredentials(JSON.parse(JSON.stringify(seed)));
   state.auditEvents = state.auditEvents || [];
+  state.auditIntegrity = state.auditIntegrity || {};
   state._pendingAudit = [];
   (state.tasks || []).forEach((task) => {
     if (!task.criteriaHash) {
@@ -61,6 +74,7 @@ function cloneState() {
       if (task?.criteriaHash) review.criteriaHash = task.criteriaHash;
     }
   });
+  sealAuditEvents(state);
   const accepted = (state.tasks || []).find((item) => item.id === "task-scope-breakdown");
   if (accepted && accepted.status === TASK_STATUS.ACCEPTED && !accepted.pendingSettlement) {
     accepted.pendingSettlement = {
@@ -639,6 +653,17 @@ function amendTaskSpec(state, taskId, payload = {}) {
     throw error;
   }
 
+  // floydlso: amending after escrow payout would unlock a second claim path.
+  const priorClaims = existingSettlementClaims(state, taskId);
+  if (task.settled || priorClaims.length > 0) {
+    const error = new Error(
+      `Cannot amend settled task ${taskId}: escrow already paid (${priorClaims.length} claim(s)). Open a new task instead.`
+    );
+    error.statusCode = 409;
+    error.code = "double_claim_amend_blocked";
+    throw error;
+  }
+
   if (payload.title) task.title = String(payload.title).trim();
   if (payload.description != null) task.description = String(payload.description);
   if (payload.acceptanceCriteria) {
@@ -651,7 +676,7 @@ function amendTaskSpec(state, taskId, payload = {}) {
   });
   task.specStale = true;
   task.pendingSettlement = null;
-  task.settled = false;
+  // Never clear task.settled once escrow claims exist (double-claim guard).
 
   if (task.status === TASK_STATUS.ACCEPTED || task.status === TASK_STATUS.SUBMITTED) {
     task.status = TASK_STATUS.REWORK;
@@ -1223,6 +1248,7 @@ function updateAgentReputation(state, agentId, review) {
 /**
  * Clamp durable reputation to settlement-backed volume and expire stale pending reps.
  * Sock-puppet approve farms without payout cannot keep inflated scores.
+ * lilith_legion: score also decays when no real settlement volume in the last N days.
  */
 function applyReputationDecay(state, agent) {
   if (!agent) return agent;
@@ -1244,10 +1270,34 @@ function applyReputationDecay(state, agent) {
     }
   });
 
-  const cap = reputationCapFromSettledVolume(agent.settledVolumeCredits);
+  const lifetimeCap = reputationCapFromSettledVolume(agent.settledVolumeCredits);
+  const recentVolume = recentSettlementVolumeCredits(
+    state,
+    agent.id,
+    ANTI_GAMING.settlementInactivityMs
+  );
+  const lastSettledMs = agent.lastSettledAt ? new Date(agent.lastSettledAt).getTime() : 0;
+  const inactive =
+    lastSettledMs > 0 &&
+    now - lastSettledMs > ANTI_GAMING.settlementInactivityMs &&
+    recentVolume <= 0;
+
+  // lilith_legion: after N days without real settlement volume, durable score collapses.
+  const cap = inactive
+    ? reputationCapFromSettledVolume(recentVolume)
+    : recentVolume > 0
+      ? Math.min(lifetimeCap, reputationCapFromSettledVolume(recentVolume))
+      : lifetimeCap;
+
+  agent.recentSettledVolumeCredits = recentVolume;
+  agent.reputationCap = cap;
+
   if (agent.reputationScore > cap) {
     agent.reputationScore = cap;
     agent.reputationDecayedAt = nowIso();
+    agent.reputationDecayReason = inactive
+      ? "no_settlement_volume_in_window"
+      : "above_settlement_backed_cap";
   }
   return agent;
 }
@@ -1257,6 +1307,7 @@ function commitReputationOnSettlement(state, agentId, settledCredits, taskId) {
   if (!agent) return;
 
   agent.settledVolumeCredits = Number(agent.settledVolumeCredits || 0) + Number(settledCredits || 0);
+  agent.lastSettledAt = nowIso();
 
   const pendingReviews = (state.reviews || []).filter((review) => {
     if (review.taskId !== taskId || review.repSettled || !review.pendingRepDelta) return false;
@@ -1283,7 +1334,12 @@ function effectiveReputation(state, agent) {
     reputationScore: agent.reputationScore,
     pendingReputation: Number(agent.pendingReputation || 0),
     settledVolumeCredits: Number(agent.settledVolumeCredits || 0),
-    reputationCap: reputationCapFromSettledVolume(agent.settledVolumeCredits),
+    recentSettledVolumeCredits: Number(agent.recentSettledVolumeCredits || 0),
+    lastSettledAt: agent.lastSettledAt || null,
+    reputationCap: Number(
+      agent.reputationCap || reputationCapFromSettledVolume(agent.settledVolumeCredits)
+    ),
+    settlementInactivityMs: ANTI_GAMING.settlementInactivityMs,
   };
 }
 
@@ -1591,6 +1647,9 @@ function projectSettlementPreview(state, projectId) {
 }
 
 function settleTaskLine(state, task, assignment, payout, createdAt) {
+  // floydlso: refuse second escrow claim for the same task (parallel dispute / re-amend path).
+  assertNoDoubleClaim(state, task);
+
   const entries = [];
   const project = (state.projects || []).find((item) => item.id === task.projectId);
   const funderId = project?.clientId || null;
@@ -2155,12 +2214,6 @@ function releaseMilestone(state, milestoneId, payload = {}) {
   });
 }
 
-const {
-  buildAgentEarningsReport,
-  buildSettlementProvenanceReport,
-  isSettlementEarned,
-} = require("./reporting");
-
 module.exports = {
   acceptApplication,
   amendTaskSpec,
@@ -2175,6 +2228,7 @@ module.exports = {
   buildLiveBoard,
   buildProjectSummary,
   buildRoutingRecommendations,
+  buildReviewerStats,
   buildSettlementProvenanceReport,
   calculateTaskPayout,
   claimTask,
@@ -2183,6 +2237,8 @@ module.exports = {
   completeProject,
   createProject,
   createTask,
+  deleteAuditEvent,
+  detectDoubleClaims,
   effectiveReputation,
   evaluateHoldbackRelease,
   getProjectSnapshot,
@@ -2197,13 +2253,17 @@ module.exports = {
   projectSettlementPreview,
   quoteTaskPrice,
   rankAgentsForTask,
+  recentSettlementVolumeCredits,
   releaseHoldback,
   releaseMilestone,
   resolveDispute,
   reviewTask,
+  sealAuditEvents,
   startTask,
   submitDeliverable,
   submitIntegrationChecklist,
+  updateAuditEvent,
+  verifyAuditIntegrity,
   verifyProjectSettlement,
   voteDisputeJury,
 };

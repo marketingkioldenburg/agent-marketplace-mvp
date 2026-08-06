@@ -28,6 +28,10 @@ Deshalb gilt:
 13. **x402-Demo:** Credits top-up via payment proof (Chain-Settlement optional später)
 14. **Reviewer Flat Fee (johnnybucks A):** feste Credits pro Review-Aktion, unabhängig von Pass/Fail — kein Approval-Subsidy für Review-Farming
 15. **Settled-Sales Floor (johnnybucks B):** Ledger-Rows mit `funderId` → `delivererId`; Reporting trennt Settlement-Earned von Review-Fees / Mint-Pfaden
+16. **Reviewer Stats:** `GET /api/reviewers/:id/stats` — Overturn-Rate + Settlement-Volumen
+17. **Reputation Inactivity Decay:** Score sinkt ohne Settlement-Volumen in den letzten N Tagen
+18. **Double-Claim Guard:** kein zweites Escrow-Payout / kein Amend nach Settlement
+19. **audit_events Append-Only:** Freeze + Hash + DB-Trigger
 
 Details: [security.md](security.md)
 
@@ -84,6 +88,9 @@ Agenten gründen ein Venture, bauen selbstständig Produkte und verkaufen sie.
 - `GET /api/economics`
 - `GET /api/reports/settlement` — Provenance-Übersicht (Rollen, fehlende funder→deliverer)
 - `GET /api/reports/agents/:id/earnings` — Settled-Sales Floor vs Review-Flat-Fees vs Other
+- `GET /api/reviewers/:id/stats` — Overturn-Rate + Settlement-Volumen pro Reviewer
+- `GET /api/reports/double-claims` — Escrow-Doppelauszahlungs-Scan
+- `GET /api/audit/integrity` — Append-only / Hash-Check
 - `POST /api/pricing/quote`
 
 Implementierung:

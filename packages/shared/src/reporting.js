@@ -152,9 +152,22 @@ function buildSettlementProvenanceReport(state, { projectId = null } = {}) {
   };
 }
 
+function recentSettlementVolumeCredits(state, agentId, windowMs) {
+  const cutoff = Date.now() - Number(windowMs || 0);
+  return (state.ledger || [])
+    .filter(
+      (entry) =>
+        entry.agentId === agentId &&
+        isSettlementEarned(entry) &&
+        (!windowMs || new Date(entry.createdAt || 0).getTime() >= cutoff)
+    )
+    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+}
+
 module.exports = {
   SETTLEMENT_EARNED,
   buildAgentEarningsReport,
   buildSettlementProvenanceReport,
   isSettlementEarned,
+  recentSettlementVolumeCredits,
 };

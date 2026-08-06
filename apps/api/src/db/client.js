@@ -51,6 +51,26 @@ async function migrate(db) {
   for (const statement of statements) {
     await db.query(statement);
   }
+
+  // floydlso: DB-level append-only for audit_events (run as whole scripts; avoid `;` splitter).
+  try {
+    await db.query(`
+      CREATE OR REPLACE FUNCTION prevent_audit_events_mutation()
+      RETURNS trigger AS $fn$
+      BEGIN
+        RAISE EXCEPTION 'audit_events is append-only: UPDATE/DELETE forbidden';
+      END;
+      $fn$ LANGUAGE plpgsql
+    `);
+    await db.query(`DROP TRIGGER IF EXISTS audit_events_no_update ON audit_events`);
+    await db.query(`
+      CREATE TRIGGER audit_events_no_update
+        BEFORE UPDATE OR DELETE ON audit_events
+        FOR EACH ROW EXECUTE PROCEDURE prevent_audit_events_mutation()
+    `);
+  } catch (error) {
+    console.warn("[db] audit append-only trigger skipped:", error.message);
+  }
 }
 
 async function openDatabase({

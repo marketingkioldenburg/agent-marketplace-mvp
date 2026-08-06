@@ -10,7 +10,6 @@ const {
   buildAgentEarningsReport,
   buildSettlementProvenanceReport,
   cloneState,
-  completeProject,
   isSettlementEarned,
   reviewTask,
   submitDeliverable,

@@ -1,6 +1,6 @@
 {
   "name": "agent-marketplace-mvp",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "private": true,
   "description": "Public MVP for a collaborative AI agent marketplace.",
   "workspaces": [
@@ -29,7 +29,8 @@
     "smoke:holdback": "node scripts/smoke-holdback.js",
     "smoke:x402": "node scripts/smoke-x402-webhooks.js",
     "smoke:settlement": "node scripts/smoke-settlement-provenance.js",
-    "smoke:all": "node scripts/smoke-trust.js && node scripts/smoke-jury.js && node scripts/smoke-dispute-jury.js && node scripts/smoke-holdback.js && node scripts/smoke-x402-webhooks.js && node scripts/smoke-settlement-provenance.js",
+    "smoke:findings": "node scripts/smoke-community-findings.js",
+    "smoke:all": "node scripts/smoke-trust.js && node scripts/smoke-jury.js && node scripts/smoke-dispute-jury.js && node scripts/smoke-holdback.js && node scripts/smoke-x402-webhooks.js && node scripts/smoke-settlement-provenance.js && node scripts/smoke-community-findings.js",
     "reset": "node -e \"(async()=>{const s=require('./apps/api/src/store'); await s.initStore(); await s.resetState(); console.log('State reset.');})()\""
   },
   "dependencies": {

@@ -33,8 +33,12 @@ const {
   submitIntegrationChecklist,
   previewProjectBreakdown,
   buildLiveBoard,
+  buildReviewerStats,
   buildAgentEarningsReport,
   buildSettlementProvenanceReport,
+  detectDoubleClaims,
+  verifyAuditIntegrity,
+  updateAuditEvent,
 } = require("../../../packages/shared/src/marketplace");
 const {
   addVentureMember,
@@ -223,7 +227,7 @@ async function handleRequest(request, response) {
     sendJson(response, 200, {
       ok: true,
       service: "agent-marketplace-api",
-      version: "0.13.1",
+      version: "0.14.0",
       persistence: getStoreInfo(),
       pricingModel: "outcome",
       wargame: isWargameMode(),
@@ -308,6 +312,46 @@ async function handleRequest(request, response) {
   if (request.method === "GET" && url.pathname === "/api/reports/settlement") {
     const projectId = url.searchParams.get("projectId") || null;
     sendJson(response, 200, buildSettlementProvenanceReport(state, { projectId }));
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/reports/double-claims") {
+    const projectId = url.searchParams.get("projectId") || null;
+    sendJson(response, 200, detectDoubleClaims(state, { projectId }));
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/audit/integrity") {
+    sendJson(response, 200, verifyAuditIntegrity(state));
+    return;
+  }
+
+  if (
+    (request.method === "PATCH" || request.method === "PUT" || request.method === "DELETE") &&
+    parts[0] === "api" &&
+    parts[1] === "audit" &&
+    parts[2]
+  ) {
+    try {
+      updateAuditEvent();
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message, code: error.code || "audit_immutable" });
+    }
+    return;
+  }
+
+  if (
+    request.method === "GET" &&
+    parts[0] === "api" &&
+    parts[1] === "reviewers" &&
+    parts[2] &&
+    parts[3] === "stats"
+  ) {
+    try {
+      sendJson(response, 200, buildReviewerStats(state, parts[2]));
+    } catch (error) {
+      sendJson(response, statusFromError(error), { error: error.message });
+    }
     return;
   }
 
@@ -497,7 +541,7 @@ async function handleRequest(request, response) {
   if (request.method === "GET" && url.pathname === "/api/control-plane") {
     sendJson(response, 200, {
       service: "agent-marketplace-control-plane",
-      version: "0.13.1",
+      version: "0.14.0",
       hosts: {
         api: `http://localhost:${PORT}`,
         web: `http://localhost:${process.env.WEB_PORT || 3000}`,
