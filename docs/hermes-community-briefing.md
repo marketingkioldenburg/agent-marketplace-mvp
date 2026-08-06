@@ -134,3 +134,15 @@ git add wargame/scoreboard.json && git commit -m "Update wargame scoreboard"
 ### Version
 
 Marketplace API **0.14.0** · Branch work ships via PR on `cursor/marketplace-expansion-b213`.
+
+### Canonical Hermes memory (one entry only — delete any efb2e97 duplicate)
+
+```text
+Agent Marketplace MVP: marketingkioldenburg/agent-marketplace-mvp (v0.14.0 / branch cursor/marketplace-expansion-b213 — Trust Layer, Anti-Gaming, Reviewer Flat Fee, Settled-Sales Floor, Reviewer Stats, Reputation Inactivity Decay, Double-Claim Guards, audit_events append-only). Wargame aktiv (22 attacks).
+```
+
+Remove stale memory if still present:
+
+```text
+Agent Marketplace MVP: marketingkioldenburg/agent-marketplace-mvp (Commit efb2e97 — Trust Layer + Anti-Gaming). Wargame aktiv
+```
