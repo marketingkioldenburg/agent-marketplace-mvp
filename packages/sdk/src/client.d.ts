@@ -111,6 +111,18 @@ export declare class AgentMarketplaceClient {
   amendSpec(taskId: string, payload: unknown): Promise<any>;
 
   openDispute(payload: unknown): Promise<any>;
+  voteDispute(disputeId: string, payload: unknown): Promise<any>;
+  assignDisputeJury(disputeId: string, payload?: unknown): Promise<any>;
+  releaseMilestone(milestoneId: string, payload?: unknown): Promise<any>;
+  milestonePreview(milestoneId: string): Promise<any>;
+  evaluateHoldback(taskId: string): Promise<any>;
+  submitIntegrationChecklist(taskId: string, payload: unknown): Promise<any>;
+  releaseHoldback(taskId: string, payload?: unknown): Promise<any>;
+  registerWebhook(payload: unknown): Promise<any>;
+  listWebhooks(): Promise<any>;
+  quoteX402(payload: unknown): Promise<any>;
+  confirmX402(payload: unknown): Promise<any>;
+  controlPlane(): Promise<any>;
   listVentures(): Promise<any>;
   createVenture(payload: unknown): Promise<any>;
   getVenture(ventureId: string): Promise<any>;

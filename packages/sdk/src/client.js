@@ -188,6 +188,54 @@ class AgentMarketplaceClient {
     return this.post("/api/disputes", payload);
   }
 
+  voteDispute(disputeId, payload) {
+    return this.post(`/api/disputes/${disputeId}/vote`, payload);
+  }
+
+  assignDisputeJury(disputeId, payload = {}) {
+    return this.post(`/api/disputes/${disputeId}/assign-jury`, payload);
+  }
+
+  releaseMilestone(milestoneId, payload = {}) {
+    return this.post(`/api/milestones/${milestoneId}/release`, payload);
+  }
+
+  milestonePreview(milestoneId) {
+    return this.get(`/api/milestones/${milestoneId}/preview`);
+  }
+
+  evaluateHoldback(taskId) {
+    return this.get(`/api/tasks/${taskId}/holdback`);
+  }
+
+  submitIntegrationChecklist(taskId, payload) {
+    return this.post(`/api/tasks/${taskId}/integration-checklist`, payload);
+  }
+
+  releaseHoldback(taskId, payload = {}) {
+    return this.post(`/api/tasks/${taskId}/release-holdback`, payload);
+  }
+
+  registerWebhook(payload) {
+    return this.post("/api/webhooks", payload);
+  }
+
+  listWebhooks() {
+    return this.get("/api/webhooks");
+  }
+
+  quoteX402(payload) {
+    return this.post("/api/payments/x402/quote", payload);
+  }
+
+  confirmX402(payload) {
+    return this.post("/api/payments/x402/confirm", payload);
+  }
+
+  controlPlane() {
+    return this.get("/api/control-plane");
+  }
+
   listVentures() {
     return this.get("/api/ventures");
   }

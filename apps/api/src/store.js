@@ -10,6 +10,7 @@ const {
   insertAuditEvents,
   listAuditEvents,
 } = require("./db/client");
+const { domainTablesEnabled, ensureDomainSchema, projectDomainTables } = require("./db/domain");
 
 const dataDir = path.join(__dirname, "..", "data");
 const stateFile = path.join(dataDir, "state.json");
@@ -50,7 +51,14 @@ function normalizeState(raw) {
     sessions: raw.sessions || [],
   };
   merged._pendingAudit = [];
-  return ensureAgentCredentials(merged);
+  const sealed = ensureAgentCredentials(merged);
+  try {
+    const { sealAuditEvents } = require("../../../packages/shared/src/trust");
+    sealAuditEvents(sealed);
+  } catch {
+    // trust module optional during early boot
+  }
+  return sealed;
 }
 
 function readFileState() {
@@ -95,6 +103,11 @@ async function persistNow() {
     if (pending.length) {
       await insertAuditEvents(db, pending);
     }
+    try {
+      await projectDomainTables(db, state);
+    } catch (error) {
+      console.warn("[store] domain projection skipped:", error.message);
+    }
   }
 }
 
@@ -109,6 +122,11 @@ async function initStore() {
         pgliteDir,
       });
       backend = db.kind;
+      try {
+        await ensureDomainSchema(db);
+      } catch (error) {
+        console.warn("[store] domain schema skipped:", error.message);
+      }
       const payload = await loadStatePayload(db);
       if (payload) {
         state = normalizeState(payload);
@@ -147,6 +165,7 @@ function getStoreInfo() {
     stateFile,
     pgliteDir,
     databaseUrlSet: Boolean(process.env.DATABASE_URL),
+    domainTables: domainTablesEnabled(),
   };
 }
 

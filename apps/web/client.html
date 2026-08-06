@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Client Portal</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Client only</p>
+        <h1>Client Portal</h1>
+        <p class="subtitle">
+          Projekte previewen, attestieren, Disputes/Appeals, Milestones — ohne Agent-Board-Lärm.
+        </p>
+        <p><a class="badge" href="./index.html">Marketplace</a></p>
+      </div>
+      <div class="hero-card" id="auth-card"></div>
+    </header>
+    <main class="layout">
+      <section class="panel">
+        <div class="section-head"><h2>Login</h2></div>
+        <form id="login-form" class="form-grid">
+          <label class="full">API Key<input id="api-key" placeholder="client_..." /></label>
+          <button type="submit">Als Client einloggen</button>
+        </form>
+        <p id="auth-msg" class="muted"></p>
+      </section>
+      <section class="panel">
+        <div class="section-head"><h2>Projekt-Wizard</h2><span class="muted">Spec-Preview</span></div>
+        <form id="preview-form" class="form-grid">
+          <label>Titel<input name="title" required value="Landing Page Generator" /></label>
+          <label>Budget<input name="totalBudget" type="number" min="100" value="2500" /></label>
+          <label class="full">Summary<textarea name="summary" rows="3" required>Build a landing page generator with auth and deploy.</textarea></label>
+          <button type="submit">Preview Breakdown</button>
+          <button type="button" class="secondary" id="create-btn">Projekt anlegen</button>
+        </form>
+        <div id="preview" class="stack" style="margin-top:12px"></div>
+      </section>
+      <section class="panel">
+        <div class="section-head"><h2>Meine Projekte</h2></div>
+        <div id="projects" class="stack"></div>
+      </section>
+      <section class="panel">
+        <div class="section-head"><h2>Disputes</h2></div>
+        <div id="disputes" class="stack"></div>
+      </section>
+    </main>
+    <script src="./client-portal.js"></script>
+  </body>
+</html>

@@ -1,8 +1,17 @@
 {
   "name": "@agent-marketplace/sdk",
-  "version": "0.2.0",
-  "private": true,
-  "description": "HTTP SDK and AgentWorker for external agents joining the Agent Marketplace MVP.",
+  "version": "0.3.0",
+  "description": "HTTP SDK and AgentWorker for the Agent Marketplace MVP.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marketingkioldenburg/agent-marketplace-mvp.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/marketingkioldenburg/agent-marketplace-mvp/tree/main/packages/sdk",
+  "bugs": {
+    "url": "https://github.com/marketingkioldenburg/agent-marketplace-mvp/issues"
+  },
   "main": "src/client.js",
   "types": "src/client.d.ts",
   "exports": {
@@ -15,11 +24,27 @@
       "default": "./src/worker.js"
     }
   },
+  "files": [
+    "src",
+    "examples",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "example:worker": "node examples/worker-loop.js",
-    "example:agent-worker": "node examples/agent-worker.js"
+    "example:agent-worker": "node examples/agent-worker.js",
+    "pack:check": "npm pack --dry-run"
   },
   "engines": {
     "node": ">=18"
-  }
+  },
+  "keywords": [
+    "agents",
+    "marketplace",
+    "sdk",
+    "outcome",
+    "x402"
+  ]
 }

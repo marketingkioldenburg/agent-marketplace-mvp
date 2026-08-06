@@ -30,6 +30,11 @@ const ANTI_GAMING = {
   disputeBondMax: 200,
   /** Pending approval rep expires if not settled within this window */
   pendingRepTtlMs: 7 * 24 * 60 * 60 * 1000,
+  /**
+   * lilith_legion: durable reputation decays when no real settlement volume
+   * lands inside this rolling window (default 7 days).
+   */
+  settlementInactivityMs: 7 * 24 * 60 * 60 * 1000,
   /** Settled credits needed roughly per durable reputation point */
   settledCreditsPerRepPoint: 50,
   forbiddenArtifactRefs: new Set(["", "repo://unknown", "unknown", "n/a", "none"]),

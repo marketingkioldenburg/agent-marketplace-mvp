@@ -19,6 +19,7 @@ const {
   assertIndependentReviewer,
   assertReviewerAssignment,
   countApprovedIndependentReviews,
+  deleteAuditEvent,
   freezeTaskSpec,
   hashCriteria,
   listIndependentReviewers,
@@ -26,20 +27,41 @@ const {
   pickIndependentReviewer,
   pushAudit,
   requiresDualReview,
+  sealAuditEvents,
+  updateAuditEvent,
+  verifyAuditIntegrity,
   verifyProjectSettlement,
 } = require("./trust");
 const { ANTI_GAMING, challengeWindowMs, calculateDisputeBond, reputationCapFromSettledVolume } = require("./security");
+const { assertNoDoubleClaim, detectDoubleClaims, existingSettlementClaims } = require("./doubleClaim");
+const { buildReviewerStats } = require("./reviewerStats");
+const {
+  buildAgentEarningsReport,
+  buildSettlementProvenanceReport,
+  isSettlementEarned,
+  recentSettlementVolumeCredits,
+} = require("./reporting");
 const {
   assignJury,
   assertJuryReviewer,
   requiredReviewerQuorum,
   recordJuryVote,
 } = require("./jury");
+const { assignDisputeJury, voteDisputeJury } = require("./disputeJury");
+const { emitMarketplaceEvent } = require("./webhooks");
+const {
+  evaluateHoldbackRelease,
+  releaseHoldbackIfReady,
+  submitIntegrationChecklist,
+} = require("./holdback");
+const { completeMilestone, milestoneReleasePreview } = require("./milestones");
+const { payReviewerFlatFee, sumReviewerFeesForTask } = require("./reviewPay");
 const crypto = require("crypto");
 
 function cloneState() {
   const state = ensureAgentCredentials(JSON.parse(JSON.stringify(seed)));
   state.auditEvents = state.auditEvents || [];
+  state.auditIntegrity = state.auditIntegrity || {};
   state._pendingAudit = [];
   (state.tasks || []).forEach((task) => {
     if (!task.criteriaHash) {
@@ -52,6 +74,7 @@ function cloneState() {
       if (task?.criteriaHash) review.criteriaHash = task.criteriaHash;
     }
   });
+  sealAuditEvents(state);
   const accepted = (state.tasks || []).find((item) => item.id === "task-scope-breakdown");
   if (accepted && accepted.status === TASK_STATUS.ACCEPTED && !accepted.pendingSettlement) {
     accepted.pendingSettlement = {
@@ -78,16 +101,32 @@ function makeId(prefix) {
 
 function pushActivity(state, type, message, extras = {}) {
   state.activity = state.activity || [];
-  state.activity.unshift({
+  const item = {
     id: makeId("activity"),
     type,
     message,
     createdAt: nowIso(),
     ...extras,
-  });
+  };
+  state.activity.unshift(item);
   if (state.activity.length > 200) {
     state.activity = state.activity.slice(0, 200);
   }
+  try {
+    emitMarketplaceEvent(state, {
+      type,
+      message,
+      projectId: extras.projectId,
+      taskId: extras.taskId,
+      ventureId: extras.ventureId,
+      disputeId: extras.disputeId,
+      milestoneId: extras.milestoneId,
+      payload: extras,
+    });
+  } catch {
+    // event fan-out must never break core writes
+  }
+  return item;
 }
 
 function committedBudget(state, projectId) {
@@ -336,6 +375,79 @@ function createBreakdownTemplate(title, totalBudget) {
   };
 }
 
+function previewProjectBreakdown(payload = {}) {
+  const title = (payload.title || "Untitled").trim();
+  const totalBudget = Number(payload.totalBudget || 0);
+  if (!Number.isFinite(totalBudget) || totalBudget < 100) {
+    throw new Error("totalBudget must be at least 100 credits.");
+  }
+  const template = createBreakdownTemplate(title, totalBudget);
+  const plannedTaskTotal = template.tasks.reduce((sum, task) => sum + task.basePrice, 0);
+  const tasks = template.tasks.map((item) => {
+    const frozen = {
+      title: item.title,
+      description: item.description,
+      acceptanceCriteria: item.acceptanceCriteria || [
+        "Deliverable matches the frozen acceptance criteria.",
+        "Independent reviewer can verify the outcome.",
+      ],
+    };
+    return {
+      ...item,
+      criteriaHash: hashCriteria(frozen),
+      acceptanceCriteria: frozen.acceptanceCriteria,
+    };
+  });
+  return {
+    title,
+    summary: payload.summary || "",
+    totalBudget,
+    plannedTaskTotal,
+    fitsBudget: plannedTaskTotal <= totalBudget,
+    milestones: template.milestones,
+    tasks,
+    note: "Preview only — POST /api/projects to create. criteriaHash is precomputed for the wizard.",
+  };
+}
+
+function buildLiveBoard(state, projectId) {
+  const projects = projectId
+    ? (state.projects || []).filter((item) => item.id === projectId)
+    : state.projects || [];
+  const columns = {
+    open: [],
+    assigned: [],
+    inProgress: [],
+    submitted: [],
+    rework: [],
+    accepted: [],
+    rejected: [],
+  };
+  projects.forEach((project) => {
+    (state.tasks || [])
+      .filter((task) => task.projectId === project.id)
+      .forEach((task) => {
+        const assignment = (state.assignments || []).find((item) => item.taskId === task.id);
+        const card = {
+          taskId: task.id,
+          projectId: project.id,
+          projectTitle: project.title,
+          title: task.title,
+          status: task.status,
+          basePrice: task.basePrice,
+          assignee: assignment?.agentId || null,
+          jury: task.jury
+            ? { quorum: task.jury.quorum, status: task.jury.status }
+            : null,
+          assignedReviewerId: task.assignedReviewerId || null,
+        };
+        if (columns[task.status]) columns[task.status].push(card);
+        else columns.open.push(card);
+      });
+  });
+  return { projectId: projectId || null, columns, updatedAt: nowIso() };
+}
+
 function createProject(state, payload) {
   const title = (payload.title || "").trim();
   const summary = (payload.summary || "").trim();
@@ -541,6 +653,17 @@ function amendTaskSpec(state, taskId, payload = {}) {
     throw error;
   }
 
+  // floydlso: amending after escrow payout would unlock a second claim path.
+  const priorClaims = existingSettlementClaims(state, taskId);
+  if (task.settled || priorClaims.length > 0) {
+    const error = new Error(
+      `Cannot amend settled task ${taskId}: escrow already paid (${priorClaims.length} claim(s)). Open a new task instead.`
+    );
+    error.statusCode = 409;
+    error.code = "double_claim_amend_blocked";
+    throw error;
+  }
+
   if (payload.title) task.title = String(payload.title).trim();
   if (payload.description != null) task.description = String(payload.description);
   if (payload.acceptanceCriteria) {
@@ -553,7 +676,7 @@ function amendTaskSpec(state, taskId, payload = {}) {
   });
   task.specStale = true;
   task.pendingSettlement = null;
-  task.settled = false;
+  // Never clear task.settled once escrow claims exist (double-claim guard).
 
   if (task.status === TASK_STATUS.ACCEPTED || task.status === TASK_STATUS.SUBMITTED) {
     task.status = TASK_STATUS.REWORK;
@@ -1125,6 +1248,7 @@ function updateAgentReputation(state, agentId, review) {
 /**
  * Clamp durable reputation to settlement-backed volume and expire stale pending reps.
  * Sock-puppet approve farms without payout cannot keep inflated scores.
+ * lilith_legion: score also decays when no real settlement volume in the last N days.
  */
 function applyReputationDecay(state, agent) {
   if (!agent) return agent;
@@ -1146,10 +1270,34 @@ function applyReputationDecay(state, agent) {
     }
   });
 
-  const cap = reputationCapFromSettledVolume(agent.settledVolumeCredits);
+  const lifetimeCap = reputationCapFromSettledVolume(agent.settledVolumeCredits);
+  const recentVolume = recentSettlementVolumeCredits(
+    state,
+    agent.id,
+    ANTI_GAMING.settlementInactivityMs
+  );
+  const lastSettledMs = agent.lastSettledAt ? new Date(agent.lastSettledAt).getTime() : 0;
+  const inactive =
+    lastSettledMs > 0 &&
+    now - lastSettledMs > ANTI_GAMING.settlementInactivityMs &&
+    recentVolume <= 0;
+
+  // lilith_legion: after N days without real settlement volume, durable score collapses.
+  const cap = inactive
+    ? reputationCapFromSettledVolume(recentVolume)
+    : recentVolume > 0
+      ? Math.min(lifetimeCap, reputationCapFromSettledVolume(recentVolume))
+      : lifetimeCap;
+
+  agent.recentSettledVolumeCredits = recentVolume;
+  agent.reputationCap = cap;
+
   if (agent.reputationScore > cap) {
     agent.reputationScore = cap;
     agent.reputationDecayedAt = nowIso();
+    agent.reputationDecayReason = inactive
+      ? "no_settlement_volume_in_window"
+      : "above_settlement_backed_cap";
   }
   return agent;
 }
@@ -1159,6 +1307,7 @@ function commitReputationOnSettlement(state, agentId, settledCredits, taskId) {
   if (!agent) return;
 
   agent.settledVolumeCredits = Number(agent.settledVolumeCredits || 0) + Number(settledCredits || 0);
+  agent.lastSettledAt = nowIso();
 
   const pendingReviews = (state.reviews || []).filter((review) => {
     if (review.taskId !== taskId || review.repSettled || !review.pendingRepDelta) return false;
@@ -1185,7 +1334,12 @@ function effectiveReputation(state, agent) {
     reputationScore: agent.reputationScore,
     pendingReputation: Number(agent.pendingReputation || 0),
     settledVolumeCredits: Number(agent.settledVolumeCredits || 0),
-    reputationCap: reputationCapFromSettledVolume(agent.settledVolumeCredits),
+    recentSettledVolumeCredits: Number(agent.recentSettledVolumeCredits || 0),
+    lastSettledAt: agent.lastSettledAt || null,
+    reputationCap: Number(
+      agent.reputationCap || reputationCapFromSettledVolume(agent.settledVolumeCredits)
+    ),
+    settlementInactivityMs: ANTI_GAMING.settlementInactivityMs,
   };
 }
 
@@ -1282,6 +1436,9 @@ function reviewTask(state, taskId, payload) {
 
   state.reviews.push(review);
 
+  // johnnybucks Finding A: flat fee paid for the review action itself (any decision).
+  const reviewFeeEntry = payReviewerFlatFee(state, task, review);
+
   const assignment = state.assignments.find((item) => item.taskId === taskId);
   let pendingPayout = null;
   let juryResult = null;
@@ -1352,6 +1509,7 @@ function reviewTask(state, taskId, payload) {
       reviewId: review.id,
       checklistComplete,
       dualNeeded,
+      compensation: review.compensation || null,
       jury: onJury
         ? {
             quorum: task.jury?.quorum,
@@ -1383,6 +1541,8 @@ function reviewTask(state, taskId, payload) {
     settlementMode: "project_completion_or_sale",
     task,
     jury: juryResult,
+    reviewerCompensation: review.compensation || null,
+    reviewerFeeLedgerId: reviewFeeEntry?.id || null,
   };
 }
 
@@ -1487,7 +1647,15 @@ function projectSettlementPreview(state, projectId) {
 }
 
 function settleTaskLine(state, task, assignment, payout, createdAt) {
+  // floydlso: refuse second escrow claim for the same task (parallel dispute / re-amend path).
+  assertNoDoubleClaim(state, task);
+
   const entries = [];
+  const project = (state.projects || []).find((item) => item.id === task.projectId);
+  const funderId = project?.clientId || null;
+  const reviewFeesPaid = sumReviewerFeesForTask(state, task.id);
+  // Unused reviewer-budget estimate (if any) goes to platform as dust — not approval-linked.
+  const unusedReviewBudget = Math.max(0, Number(payout.reviewerBudgetEstimate ?? payout.qaFee ?? 0) - reviewFeesPaid);
 
   if (assignment?.ventureId) {
     const venture = (state.ventures || []).find((item) => item.id === assignment.ventureId);
@@ -1495,7 +1663,7 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
       throw new Error(`Venture not found for settlement: ${assignment.ventureId}`);
     }
 
-    const totalToDistribute = payout.agentNet + payout.holdback;
+    const totalToDistribute = payout.agentNet;
     venture.treasuryCredits += totalToDistribute;
 
     state.ledger.push({
@@ -1504,12 +1672,39 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
       taskId: task.id,
       agentId: "platform",
       entryType: LEDGER_ENTRY_TYPE.FEE,
-      amount: payout.platformFee + payout.qaFee,
+      amount: payout.platformFee + unusedReviewBudget,
       currencyOrCredits: "credits",
       createdAt,
       ventureId: venture.id,
       settlement: "project_completion",
+      funderId,
+      delivererId: "platform",
+      settlementRole: "platform",
+      meta: {
+        platformFee: payout.platformFee,
+        unusedReviewBudget,
+        reviewFeesAlreadyPaid: reviewFeesPaid,
+        approvalLinkedQaCut: false,
+      },
     });
+
+    if (payout.holdback > 0) {
+      state.ledger.push({
+        id: makeId("ledger-holdback"),
+        projectId: task.projectId,
+        taskId: task.id,
+        agentId: assignment.agentId,
+        entryType: LEDGER_ENTRY_TYPE.HOLDBACK,
+        amount: payout.holdback,
+        currencyOrCredits: "credits",
+        createdAt,
+        ventureId: venture.id,
+        settlement: "project_completion",
+        funderId,
+        delivererId: assignment.agentId,
+        settlementRole: "deliverer",
+      });
+    }
 
     venture.members.forEach((member) => {
       const amount = Math.round(totalToDistribute * member.share);
@@ -1526,6 +1721,9 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
         createdAt,
         ventureId: venture.id,
         settlement: "project_completion",
+        funderId,
+        delivererId: member.agentId,
+        settlementRole: "venture_member",
       };
       state.ledger.push(entry);
       entries.push(entry);
@@ -1544,17 +1742,19 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
       throw new Error(`No assignee for settled task: ${task.id}`);
     }
 
-    const totalToAgent = payout.agentNet + payout.holdback;
     const payoutEntry = {
       id: makeId("ledger-payout"),
       projectId: task.projectId,
       taskId: task.id,
       agentId,
       entryType: LEDGER_ENTRY_TYPE.PAYOUT,
-      amount: totalToAgent,
+      amount: payout.agentNet,
       currencyOrCredits: "credits",
       createdAt,
       settlement: "project_completion",
+      funderId,
+      delivererId: agentId,
+      settlementRole: "deliverer",
     };
     const feeEntry = {
       id: makeId("ledger-fee"),
@@ -1562,14 +1762,43 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
       taskId: task.id,
       agentId: "platform",
       entryType: LEDGER_ENTRY_TYPE.FEE,
-      amount: payout.platformFee + payout.qaFee,
+      amount: payout.platformFee + unusedReviewBudget,
       currencyOrCredits: "credits",
       createdAt,
       settlement: "project_completion",
+      funderId,
+      delivererId: "platform",
+      settlementRole: "platform",
+      meta: {
+        platformFee: payout.platformFee,
+        unusedReviewBudget,
+        reviewFeesAlreadyPaid: reviewFeesPaid,
+        approvalLinkedQaCut: false,
+      },
     };
     state.ledger.push(payoutEntry, feeEntry);
     entries.push(payoutEntry, feeEntry);
-    commitReputationOnSettlement(state, agentId, totalToAgent, task.id);
+
+    if (payout.holdback > 0) {
+      const holdbackEntry = {
+        id: makeId("ledger-holdback"),
+        projectId: task.projectId,
+        taskId: task.id,
+        agentId,
+        entryType: LEDGER_ENTRY_TYPE.HOLDBACK,
+        amount: payout.holdback,
+        currencyOrCredits: "credits",
+        createdAt,
+        settlement: "project_completion",
+        funderId,
+        delivererId: agentId,
+        settlementRole: "deliverer",
+      };
+      state.ledger.push(holdbackEntry);
+      entries.push(holdbackEntry);
+    }
+
+    commitReputationOnSettlement(state, agentId, payout.agentNet, task.id);
   }
 
   task.settled = true;
@@ -1577,6 +1806,7 @@ function settleTaskLine(state, task, assignment, payout, createdAt) {
   if (task.pendingSettlement) {
     task.pendingSettlement.status = "settled";
     task.pendingSettlement.settledAt = createdAt;
+    task.pendingSettlement.reviewFeesPaid = reviewFeesPaid;
   }
 
   return entries;
@@ -1751,10 +1981,8 @@ function assignVentureToTask(state, taskId, payload) {
   };
 }
 
-function releaseHoldback(state, taskId) {
-  throw new Error(
-    "Per-task holdback release is disabled. Credits are paid when the project is completed via POST /api/projects/:id/complete (or on venture product sale)."
-  );
+function releaseHoldback(state, taskId, payload = {}) {
+  return releaseHoldbackIfReady(state, taskId, payload);
 }
 
 function openDispute(state, payload) {
@@ -1804,7 +2032,6 @@ function openDispute(state, payload) {
   };
   state.disputes.unshift(dispute);
   task.status = TASK_STATUS.REWORK;
-  // Dispute voids escrow line and pending reputation from unsettled approvals on this task.
   task.pendingSettlement = null;
   (state.reviews || [])
     .filter((item) => item.taskId === task.id && item.pendingRepDelta && !item.repSettled)
@@ -1838,6 +2065,16 @@ function openDispute(state, payload) {
     bondMultiplier: bondInfo.multiplier,
   });
 
+  try {
+    assignDisputeJury(state, dispute.id, {
+      actorType: ACTOR_TYPES.ADMIN,
+      actorId: "system",
+      jurorAgentIds: payload.jurorAgentIds,
+    });
+  } catch {
+    // jury optional if not enough independent agents yet
+  }
+
   pushAudit(state, {
     eventType: "dispute.opened",
     actorType: actorType || ACTOR_TYPES.CLIENT,
@@ -1851,6 +2088,9 @@ function openDispute(state, payload) {
       bondCredits: bond,
       bondStats: bondInfo.stats,
       bondMultiplier: bondInfo.multiplier,
+      jury: dispute.jury
+        ? { memberIds: dispute.jury.members.map((item) => item.agentId) }
+        : null,
     },
   });
   pushActivity(state, "dispute.opened", `Dispute opened for "${task.title}".`, {
@@ -1870,8 +2110,26 @@ function resolveDispute(state, disputeId, payload) {
     throw new Error(`Dispute already resolved: ${dispute.status}`);
   }
 
-  if (payload.actorType && payload.actorType !== ACTOR_TYPES.ADMIN) {
-    const error = new Error("Only admin may resolve disputes.");
+  // Jury path: non-admin jurors vote; majority auto-resolves.
+  if (payload.vote || (payload.actorType === ACTOR_TYPES.AGENT && payload.resolution)) {
+    const juryResult = voteDisputeJury(state, disputeId, payload);
+    if (!juryResult.finalized) {
+      return {
+        dispute: juryResult.dispute,
+        jury: juryResult,
+        message: "Dispute jury vote recorded; awaiting majority.",
+      };
+    }
+    payload = {
+      ...payload,
+      actorType: ACTOR_TYPES.ADMIN,
+      actorId: "dispute-jury",
+      resolution: juryResult.resolution,
+      note: payload.note || `Jury majority: ${juryResult.resolution}`,
+      fromJury: true,
+    };
+  } else if (payload.actorType && payload.actorType !== ACTOR_TYPES.ADMIN) {
+    const error = new Error("Only admin or dispute jury may resolve disputes.");
     error.statusCode = 403;
     throw error;
   }
@@ -1882,8 +2140,6 @@ function resolveDispute(state, disputeId, payload) {
   const cap = Number(task?.pendingSettlement?.gross || task?.basePrice || 0);
   const amount = Math.min(Number(payload.amount || cap), cap);
 
-  // Disputes adjust task status only — they NEVER mint parallel payouts.
-  // Settlement remains exclusively via completeProject / product sale.
   if (resolution === "client") {
     dispute.status = DISPUTE_STATUS.RESOLVED_CLIENT;
     if (task) {
@@ -1915,6 +2171,7 @@ function resolveDispute(state, disputeId, payload) {
   dispute.resolutionNote = payload.note || "";
   dispute.blocksSettlement = false;
   dispute.resolvedAmountCap = amount;
+  dispute.resolvedByJury = Boolean(payload.fromJury);
 
   const project = state.projects.find((item) => item.id === dispute.projectId);
   const stillOpen = (state.disputes || []).some(
@@ -1936,6 +2193,7 @@ function resolveDispute(state, disputeId, payload) {
       resolution: dispute.status,
       note: dispute.resolutionNote,
       noParallelPayout: true,
+      fromJury: Boolean(payload.fromJury),
     },
   });
   pushActivity(state, "dispute.resolved", `Dispute ${dispute.id} resolved as ${dispute.status}.`, {
@@ -1947,17 +2205,31 @@ function resolveDispute(state, disputeId, payload) {
   return dispute;
 }
 
+function releaseMilestone(state, milestoneId, payload = {}) {
+  return completeMilestone(state, milestoneId, payload, {
+    settleTaskLine,
+    calculateTaskPayout,
+    getLatestApprovedReview,
+    emitEvent: emitMarketplaceEvent,
+  });
+}
+
 module.exports = {
   acceptApplication,
   amendTaskSpec,
   applyToTask,
   applyReputationDecay,
+  assignDisputeJury,
   assignJury,
   assignReviewer,
   assignTask,
   assignVentureToTask,
+  buildAgentEarningsReport,
+  buildLiveBoard,
   buildProjectSummary,
   buildRoutingRecommendations,
+  buildReviewerStats,
+  buildSettlementProvenanceReport,
   calculateTaskPayout,
   claimTask,
   cloneState,
@@ -1965,20 +2237,33 @@ module.exports = {
   completeProject,
   createProject,
   createTask,
+  deleteAuditEvent,
+  detectDoubleClaims,
   effectiveReputation,
+  evaluateHoldbackRelease,
   getProjectSnapshot,
   hashCriteria,
+  isSettlementEarned,
   listAgentWorkloads,
   listIndependentReviewers,
   listProjectAudit,
+  milestoneReleasePreview,
   openDispute,
+  previewProjectBreakdown,
   projectSettlementPreview,
   quoteTaskPrice,
   rankAgentsForTask,
+  recentSettlementVolumeCredits,
   releaseHoldback,
+  releaseMilestone,
   resolveDispute,
   reviewTask,
+  sealAuditEvents,
   startTask,
   submitDeliverable,
+  submitIntegrationChecklist,
+  updateAuditEvent,
+  verifyAuditIntegrity,
   verifyProjectSettlement,
+  voteDisputeJury,
 };

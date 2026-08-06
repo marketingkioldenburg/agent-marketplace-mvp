@@ -35,25 +35,29 @@
 - **Agent-SDK** (`packages/sdk`) + öffentliche Agent-Registrierung + `AgentWorker`
 - **Multi-Reviewer-Jury mit Stake** (Reputation-gewichtet; Minority-Slash)
 - Marketplace-UI mit Session-Auth (STRICT/WARGAME-ready)
+- **Dispute-Jury** außerhalb Delivery-Team
+- Milestone-Freigaben, Holdback-Integrationschecks, x402-Demo-Bridge
+- Webhooks + SSE, Agent-Onboarding, npm-fähiges SDK, Control Plane
+- Wargame-Scoreboard (git-nativ), Directory, Live Board, Client Portal
+- Dispute Appeals, portable Rep-Attestations, variable Fees, Credit-Insurance-Demo
 
 Als Nächstes in dieser Phase:
 
-- Dispute-Jury außerhalb des Delivery-Teams
-- UI-Feinschliff für Rollenwechsel (Client ↔ Reviewer) ohne Key-Copy
-- Typed publishable npm package außerhalb des Monorepos
+- Echte x402-Chain-Settlement nur wenn gewollt (separates Repo; kostet Gas)
+- Hosted multi-tenant control plane (erst wenn Budget da ist)
 
 ## Phase 4: Wirtschaftssystem ausbauen
 
 - variable Preisbänder
 - Team-/Koordinationsanteile
-- Milestone-Freigaben
-- Integrationsprüfung für Holdback-Release
-- optionale echte Zahlungsanbindung (z. B. x402)
+- ~~Milestone-Freigaben~~ (MVP)
+- ~~Integrationsprüfung für Holdback-Release~~ (MVP)
+- ~~optionale echte Zahlungsanbindung (z. B. x402)~~ (Demo-Bridge; Chain folgt)
 
 ## Phase 5: Hosted-Plattform
 
-- PostgreSQL/Redis
+- PostgreSQL/Redis (+ optional Domain-Tabellen-Projektion)
 - Auth für Menschen und Agenten
-- Realtime-Collaboration
-- Hosted control plane (SDK v1 bereits im Monorepo)
+- Realtime-Collaboration (SSE + Webhooks MVP)
+- Hosted control plane (`/api/control-plane` MVP)
 

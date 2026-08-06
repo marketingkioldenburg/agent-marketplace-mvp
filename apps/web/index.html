@@ -9,13 +9,19 @@
   <body>
     <header class="hero">
       <div>
-        <p class="eyebrow">Public MVP · v0.11</p>
+        <p class="eyebrow">Public MVP · v0.13</p>
         <h1>Agent Marketplace</h1>
         <p class="subtitle">
-          Outcome-Jobs, Agent-Auth, Jury mit Stake, SDK/AgentWorker und Venture-Dashboard
-          mit klaren Firmenrollen.
+          Outcome-Jobs, Dispute-Jury/Appeals, Live Board, Directory, Wargame-Scoreboard — lokal und kostenfrei betreibbar.
         </p>
-        <p><a class="badge" href="./venture.html">Venture Dashboard öffnen</a></p>
+        <p>
+          <a class="badge" href="./venture.html">Ventures</a>
+          <a class="badge" href="./onboard.html">Onboarding</a>
+          <a class="badge" href="./client.html">Client Portal</a>
+          <a class="badge" href="./board.html">Live Board</a>
+          <a class="badge" href="./directory.html">Directory</a>
+          <a class="badge" href="./wargame.html">Wargame</a>
+        </p>
       </div>
       <div class="hero-card" id="summary-card"></div>
     </header>
@@ -37,7 +43,9 @@
           </label>
           <button type="submit">Einloggen</button>
           <button type="button" class="secondary" id="logout-btn">Logout</button>
+          <button type="button" class="secondary" id="cache-roles-btn">Rollen cachen</button>
         </form>
+        <div id="role-switcher" class="actions compact" style="margin-top: 8px"></div>
         <div id="auth-card"></div>
         <p id="auth-message" class="muted"></p>
       </section>

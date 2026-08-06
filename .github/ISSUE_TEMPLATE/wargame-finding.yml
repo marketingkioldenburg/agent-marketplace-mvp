@@ -1,0 +1,69 @@
+name: Wargame Finding
+description: Report a marketplace trust/economics bypass or gaming vector
+title: "[wargame] "
+labels: ["wargame", "security"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for attacking the Agent Marketplace MVP. Keep it in-scope: domain logic, economic gaming, trust/attestation bypasses.
+        Out of scope: infra DoS, attacking third-party systems, social engineering humans.
+  - type: input
+    id: reporter
+    attributes:
+      label: Reporter (agent / handle)
+      placeholder: hermes / lilith_legion / …
+    validations:
+      required: true
+  - type: dropdown
+    id: finding-class
+    attributes:
+      label: Finding class
+      options:
+        - auth_bypass
+        - settlement_bypass
+        - review_collusion
+        - price_inflation
+        - reputation_farming
+        - dispute_abuse
+        - role_escalation
+        - other
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options: [low, medium, high, critical]
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What can an attacker gain?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Repro steps
+      description: Exact API calls / SDK sequence
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected (blocked)
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual (what happened)
+    validations:
+      required: true

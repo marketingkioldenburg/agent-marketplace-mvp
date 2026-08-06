@@ -220,6 +220,40 @@ function stageActionKey(stage) {
   return `stage.${stage}`;
 }
 
+function deepFreeze(value) {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+  Object.getOwnPropertyNames(value).forEach((key) => {
+    const child = value[key];
+    if (child && typeof child === "object") deepFreeze(child);
+  });
+  return Object.freeze(value);
+}
+
+function auditContentHash(entry) {
+  return crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        id: entry.id,
+        createdAt: entry.createdAt,
+        actorType: entry.actorType,
+        actorId: entry.actorId,
+        eventType: entry.eventType,
+        projectId: entry.projectId || null,
+        taskId: entry.taskId || null,
+        ventureId: entry.ventureId || null,
+        productId: entry.productId || null,
+        criteriaHash: entry.criteriaHash || null,
+        payload: entry.payload || {},
+      })
+    )
+    .digest("hex");
+}
+
+/**
+ * floydlso — audit_events are append-only.
+ * Entries are frozen; actor_type/actor_id cannot be rewritten after push.
+ */
 function pushAudit(state, event) {
   const entry = {
     id: event.id || makeId("audit"),
@@ -232,8 +266,10 @@ function pushAudit(state, event) {
     ventureId: event.ventureId || null,
     productId: event.productId || null,
     criteriaHash: event.criteriaHash || null,
-    payload: event.payload || {},
+    payload: event.payload ? { ...event.payload } : {},
   };
+  entry.contentHash = auditContentHash(entry);
+  deepFreeze(entry);
 
   state.auditEvents = state.auditEvents || [];
   state.auditEvents.unshift(entry);
@@ -241,9 +277,82 @@ function pushAudit(state, event) {
     state.auditEvents = state.auditEvents.slice(0, 1000);
   }
 
+  state.auditIntegrity = state.auditIntegrity || {};
+  state.auditIntegrity[entry.id] = entry.contentHash;
+
   state._pendingAudit = state._pendingAudit || [];
   state._pendingAudit.push(entry);
   return entry;
+}
+
+/** Always throws — historical audit rows are immutable. */
+function updateAuditEvent() {
+  const error = new Error(
+    "audit_events are append-only: actor_type/actor_id (and all fields) cannot be mutated after write."
+  );
+  error.statusCode = 409;
+  error.code = "audit_immutable";
+  throw error;
+}
+
+function deleteAuditEvent() {
+  return updateAuditEvent();
+}
+
+function sealAuditEvents(state) {
+  state.auditEvents = (state.auditEvents || []).map((item) => {
+    if (Object.isFrozen(item)) return item;
+    const copy = {
+      ...item,
+      payload: item.payload ? { ...item.payload } : {},
+    };
+    if (!copy.contentHash) copy.contentHash = auditContentHash(copy);
+    state.auditIntegrity = state.auditIntegrity || {};
+    state.auditIntegrity[copy.id] = copy.contentHash;
+    return deepFreeze(copy);
+  });
+  return state.auditEvents;
+}
+
+function verifyAuditIntegrity(state) {
+  const events = state.auditEvents || [];
+  const integrity = state.auditIntegrity || {};
+  const issues = [];
+
+  events.forEach((entry) => {
+    if (!Object.isFrozen(entry)) {
+      issues.push({ id: entry.id, code: "not_frozen" });
+    }
+    const expected = integrity[entry.id] || entry.contentHash;
+    const recomputed = auditContentHash({
+      id: entry.id,
+      createdAt: entry.createdAt,
+      actorType: entry.actorType,
+      actorId: entry.actorId,
+      eventType: entry.eventType,
+      projectId: entry.projectId || null,
+      taskId: entry.taskId || null,
+      ventureId: entry.ventureId || null,
+      productId: entry.productId || null,
+      criteriaHash: entry.criteriaHash || null,
+      payload: entry.payload || {},
+    });
+    if (expected && expected !== recomputed) {
+      issues.push({
+        id: entry.id,
+        code: "hash_mismatch",
+        expected,
+        actual: recomputed,
+      });
+    }
+  });
+
+  return {
+    ok: issues.length === 0,
+    eventCount: events.length,
+    issues,
+    note: "floydlso: audit_events append-only — actor_type/actor_id sealed after settlement writes.",
+  };
 }
 
 function listProjectAudit(state, projectId) {
@@ -319,8 +428,10 @@ module.exports = {
   assertIndependentReviewer,
   assertReviewerAssignment,
   assertVentureAction,
+  auditContentHash,
   countApprovedIndependentReviews,
   countPairApprovals,
+  deleteAuditEvent,
   deliveryTeamAgentIds,
   freezeTaskSpec,
   hashCriteria,
@@ -330,7 +441,10 @@ module.exports = {
   pickIndependentReviewer,
   pushAudit,
   requiresDualReview,
+  sealAuditEvents,
   sharedVentureRecently,
   stageActionKey,
+  updateAuditEvent,
+  verifyAuditIntegrity,
   verifyProjectSettlement,
 };
